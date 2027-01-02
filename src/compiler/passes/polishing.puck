@@ -224,9 +224,7 @@ positional fn works(
   let has_secret: &[bool] = notes.zeros(m.symbols.count)
   if length(words) == 0 or not rules(&notes, tables) { return false }
   finds(&m, &notes, callees, has_secret)
-  // The guard of a program for ISA 2 is made for every processor, and all that goes into it too. So what it guards, a
-  // root like itself, stays a function of its own.
-  for symbol in order.roots { if let of = &callees[symbol] { of.stays = true } }
+  // A root has to be there for who calls it from outside, and can go into its callers here all the same.
   for symbol in order.apart { if let of = &callees[symbol] { of.stays = true } }
   let d = unsafe { &view_from_pointer(&[Desk], address(words), 1)[0] }
   unsafe { d.m = view_from_pointer(&[Pir.Module], address(m), 1) }
@@ -1126,6 +1124,7 @@ positional fn goes(d: &Desk, h: &Hand, f: Pir.Function, at: u32, body: &Pir.Body
   let order = d.order
   w.order = Rewriting.Order(calls = order.calls, most = order.most, leaf = order.leaf, copies = order.copies)
   w.order.known = order.known
+  w.order.common = order.common
   if not (d.known.tries[at] else true) {
     w.fits = d.known.fits
     unsafe { w.runner = view_from_pointer(&[KnownCalls.Runner], address(h.runner), 1) }

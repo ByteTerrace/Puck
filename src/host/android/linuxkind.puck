@@ -216,3 +216,10 @@ export positional unsafe fn publish(at: ptr, bytes: u64) {
   sync(at = routine + publish_at, first = at, past = at + bytes)
   let _ = c_syscall(sys_membarrier, sync_core, 0)
 }
+
+/// The file of the library that callers ask for as [name]. Callers name the C library as Linux does.
+export positional unsafe fn library_named(name: ptr) -> ptr {
+  let of_gnu: [u8] = "libc.so.6"
+  let asked = view_from_pointer([u8], name, Bytes.c_string_length(text = name, limit = length(of_gnu) + 1))
+  return if asked == of_gnu then "libc.so" else name
+}

@@ -768,8 +768,16 @@ export positional fn add(m: &Shell.Shell, h: &Making.Making, path: [u8], text: [
 
 /// Does [add] for a file whose [text] was read into the [Files.File] at the address [at], which goes with [h] from here
 /// on.
-export positional fn add_read(m: &Shell.Shell, h: &Making.Making, path: [u8], text: [u8], at: u64, is_asked: bool) {
-  Making.add_read(&h, path, text, at, is_asked)
+export positional fn add_read(
+  m: &Shell.Shell,
+  h: &Making.Making,
+  path: [u8],
+  text: [u8],
+  at: u64,
+  is_asked: bool,
+  is_given: bool,
+) {
+  Making.add_read(&h, path, text, at, is_asked, is_given)
   add_beside(&m, &h, path)
 }
 
@@ -902,8 +910,9 @@ export positional fn begin(
   ways: [Way],
 ) -> bool {
   s.asked = asked
-  // Sources with worlds alone have no module that somebody asks for, and no block.
-  if not any(for unit in h.program.units.used() where unit.is_asked) {
+  // Sources with worlds alone have no module that somebody asks for, and no block. A target or a program has none either,
+  // but what it chooses is judged with the modules.
+  if not any(for unit in h.program.units.used() where unit.is_asked) and not Sourcing.chooses(&h.program) {
     Sourcing.settle(&h.program)
     told.is_whole = true
     return true

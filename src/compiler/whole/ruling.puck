@@ -3,9 +3,13 @@
 /// wrong code in every program.
 ///
 /// Only the module `OperatorRules` can have some, and nobody else pays for this.
+///
+/// A rule that a command before this one proved is not proved again, and starts no task ([CachedRules]).
 module Ruling
 import Traces
 import Arenas
+import CachedLines
+import CachedRules
 import Crews
 import Edges
 import Lists
@@ -21,6 +25,8 @@ import Texts
 
 const no_memory: [u8] = "out of memory proving the rules"
 const does_not_hold: [u8] = "This rule does not hold for each type that it allows\nnote: {a}\nhelp: Ask behind `when` for the types that it holds for."
+const injected: [u8] = "the changed word of a cached proof was found, as it has to be"
+const differs: [u8] = "puckc bug: a cached proof of this rule is not what its code gives. It was made again. Report a minimal program"
 // The numbers of a proof, which go back behind each rule.
 const desk_bytes: u64 = 1 << 27
 
@@ -36,6 +42,10 @@ struct Task {
   own: Arenas.Arena
   keeps: Supplies.Supply
   domain: RuleDomains.Domain
+  key: [u8]              // The key of the rule, or nothing without one,
+  is_there: bool         // whether something is kept under it,
+  held: bool             // whether that says that the rule holds,
+  is_known: bool         // and whether that is taken, so that nothing is proved.
 }
 
 /// Proves the rules of all asked modules of [p], and tells which of them do not hold. Returns how many do.
@@ -77,8 +87,6 @@ positional fn settled(
   kept.count_as(u32(Purposes.Purpose.lines))
   // Lent to all threads, which read it only.
   let lemmas = stack(RuleProofs.Lemmas)
-  RuleProofs.begin(&lemmas, &desk)
-  desk.close()
   let lines = stack(Texts.Cursor(rest = text))
   let count = count(for byte in text where byte == '\n')
   let each = size(Task) / 8 + 1
@@ -99,9 +107,19 @@ positional fn settled(
     if crew.trace.book != 0 {
       one.name = room.joined([Sourcing.place_of(&p, k, block, 0), " rule ", room.decimal(one.nth)])
     }
-    one.is_short = Rules.read(text = lines.read_part('\n'), to = &one.terms, from = &kept.source) != none
-    if not one.is_short { unsafe { room.push(&all, u64(address(one))) } }
+    let line = lines.read_part('\n')
+    one.is_short = Rules.read(text = line, to = &one.terms, from = &kept.source) != none
+    if one.is_short { continue }
+    if let book = &p.lines_known[0] {
+      one.key = CachedRules.key_of(&room, book.by, line, one.terms.used())
+      one.is_there = CachedLines.has(&book, one.key)
+      one.held = CachedRules.holds(&book, one.key)
+      one.is_known = one.held and not book.verifies
+    }
+    if not one.is_known { unsafe { room.push(&all, u64(address(one))) } }
   }
+  if all.count != 0 { RuleProofs.begin(&lemmas, &desk) }
+  desk.close()
   Traces.phase(crew.trace, "rules")
   unsafe { Crews.try_run(crew, address(work_on), all.used()) }
   let tree = &Sourcing.tree_of(p.units.get(k) else Sourcing.Unit())[0]
@@ -117,7 +135,9 @@ positional fn settled(
       Sourcing.complain(&p, "puckc", no_memory)
       break
     }
-    if RuleDomains.verdict(&one.domain) == .whole {
+    let holds = one.is_known or RuleDomains.verdict(&one.domain) == .whole
+    note(&p, k, own, &one, holds)
+    if holds {
       proved += 1
       continue
     }
@@ -128,6 +148,23 @@ positional fn settled(
   for at in tasks.used() { unsafe { task_at(at)[0].own.close() } }
   kept.close()
   return proved
+}
+
+// Has the book know whether the rule of [one] at [node] of the unit [k] [holds], counts it, and says where the book had
+// something else than what was proved now.
+positional fn note(p: &Sourcing.Program, k: u32, node: u32, one: &Task, holds: bool) {
+  let book = &p.lines_known[0] else { return }
+  if one.is_known {
+    book.rules_known = sat(book.rules_known + 1)
+    return
+  }
+  book.rules_proved = sat(book.rules_proved + 1)
+  if book.verifies and one.is_there and one.held != holds {
+    if book.injects { book.fault_found = true } else { book.differed = true }
+    let what: [u8] = if book.injects then injected else differs
+    Sourcing.complain(&p, Sourcing.place_of(&p, k, node, 0), what)
+  }
+  if holds { CachedRules.put(&book, one.key) } else { book.results.drop(one.key) }
 }
 
 positional unsafe fn task_at(at: u64) -> &[Task] where length(result) == 1 {

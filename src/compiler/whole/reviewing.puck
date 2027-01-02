@@ -118,6 +118,9 @@ positional fn put_asked(m: &Shell.Shell, typed: &CommandLines.Parsed, asked: &As
   // Without a program the reader of `puckc` runs the ARM64 code.
   asked.tries.reads = CommandLines.given(&typed, CommandLine.opt_arm64) and asked.tries.arm64 == ""
   asked.tries.least = m.lessens
+  if let work = CommandLines.number(&typed, CommandLine.opt_memory_work) {
+    asked.tries.effort.memory_work = max(u32(min(work, greatest(u32))), 1)
+  }
 }
 
 // Makes of the operands in [paths] the files to check, with what `--worker` and `--program` say. Returns the
@@ -173,7 +176,7 @@ positional fn check_paths(m: &Shell.Shell, asked: Asked, paths: [Shell.Path]) ->
     is_case = is_case or Expectations.speaks(comments)
   }
   if is_case {
-    return Casing.together(&m, sources.used(), asked.json, asked.tries)
+    return Casing.together(&m, sources.used(), asked.json, asked.tries, asked.unjudged)
   }
   return check_program(&m, asked, sources.used())
 }
@@ -268,7 +271,7 @@ positional fn say_round(
     tell(m.room.joined([first, came.fell, last]), asked.json)
   }
   // What an earlier check could not judge says nothing of one that judged nothing.
-  if not round.is_ended { say_unjudged(&m, &v, asked) }
+  let unjudged = if round.is_ended then 0 else say_unjudged(&m, &v, asked)
   let told = round.more
   if code == 0 and asked.tries.arm64 != "" {
     let why = Emulating.wrong(&m, sources, asked.tries.arm64)
@@ -293,6 +296,7 @@ positional fn say_round(
       unread,
       round.partial,
       Casing.unrun_words(&m.room, sources),
+      unjudged,
     )
   } else {
     if untried != "" { tell(m.room.joined([untried, ".\n"]), asked.json) }
@@ -652,27 +656,32 @@ positional fn report(m: &Shell.Shell, v: &Verdicts.Book) {
   }
 }
 
-/// How the report of a check ends that found all to pass, and how it does where nothing failed and some blocks did not
-/// run both ways. `puckc land` looks for these ([Landings]).
+/// How the report of a check begins that found all to pass, and how it does where nothing failed and some blocks did
+/// not run both ways. Where all of them did and the memory check did not judge every function, it begins with
+/// [Sourcing.not_every_function]. `puckc land` looks for these ([Landings]).
 export const all_passed: [u8] = "All checks passed."
 export const not_every_way: [u8] = "No check failed, but not every block ran every way."
 
 // How the report of a check in which nothing failed begins. [unread] says which blocks the ARM64 reader did not finish
 // [partial] which did not run both ways and [unrun] the lines of cases that were not run,
-// or nothing: of those it cannot be said that all checks passed. Like a block that another part of a check does not
-// judge, one of these leaves the exit code at 0.
-positional fn opening(unread: [u8], partial: [u8], unrun: [u8], uncoded: bool) -> [u8] {
+// or nothing, and [unjudged] how many functions the memory check did not judge whole: of those it cannot be said that
+// all checks passed. Like a block that another part of a check does not judge, one of these leaves the exit code at 0.
+// The report says the number of such functions at its end, also where it begins with something else.
+positional fn opening(unread: [u8], partial: [u8], unrun: [u8], uncoded: bool, unjudged: u32) -> [u8] {
   if unread != "" { return "No check failed, but not every block was held." }
   if partial != "" or uncoded { return not_every_way }
+  if unjudged != 0 { return Sourcing.not_every_function }
   return if unrun == "" then all_passed else "No check failed, but not every line of a case was run."
 }
 
 example {
-  opening("", "", "", false) == "All checks passed."
-  opening("1 block was not held", "", "", false) == "No check failed, but not every block was held."
-  opening("", "1 block was not run both ways", "", false) == "No check failed, but not every block ran every way."
-  opening("", "", "1 line was not run", false) == "No check failed, but not every line of a case was run."
-  opening("", "", "", true) == "No check failed, but not every block ran every way."
+  opening("", "", "", false, 0) == "All checks passed."
+  opening("1 block was not held", "", "", false, 0) == "No check failed, but not every block was held."
+  opening("", "1 block was not run both ways", "", false, 0) == "No check failed, but not every block ran every way."
+  opening("", "", "1 line was not run", false, 0) == "No check failed, but not every line of a case was run."
+  opening("", "", "", true, 0) == "No check failed, but not every block ran every way."
+  opening("", "", "1 line was not run", false, 1) == "No check failed, but not every function was judged for memory."
+  opening("", "", "", true, 1) == "No check failed, but not every block ran every way."
 }
 
 // The way whose name says how [host] ran blocks in [way] of a check asked for [tries]: a page runs them as WebAssembly
@@ -684,7 +693,8 @@ positional fn named_as(host: Hosting.Host, tries: Examining.Tries, way: Examinin
 // Says how much holds: what [ran], and what an earlier check of the sources that [v] knows ran. [coded] is whether this
 // processor runs the blocks as machine code too, or with [in_page] a browser as WebAssembly, [untried] says which of them it did not, or nothing, [unended] which
 // of them nothing ran to their end, or nothing, [unread] which the ARM64 reader did not finish, or nothing, and
-// [partial] which did not run both ways, or nothing.
+// [partial] which did not run both ways, or nothing. [unjudged] is how many functions the memory check did not judge
+// whole.
 positional fn praise(
   m: &Shell.Shell,
   v: &Verdicts.Book,
@@ -698,6 +708,7 @@ positional fn praise(
   unread: [u8],
   partial: [u8],
   unrun: [u8],
+  unjudged: u32,
 ) {
   let told = stack(ran)
   for at in 0..u32(min(length(v.how), greatest(u32))) {
@@ -712,9 +723,11 @@ positional fn praise(
     told.twice_cut = sat(told.twice_cut + one.twice_cut)
   }
   let has_tests = told.examples != 0 or told.properties != 0 or told.identities != 0
-  Shell.say(opening(unread, partial, unrun, has_tests and not coded))
+  Shell.say(opening(unread, partial, unrun, has_tests and not coded, unjudged))
   if not has_tests {
-    Shell.say(" No tests to run.\n")
+    Shell.say(" No tests to run.")
+    Shell.say(Sourcing.not_judged_words(&m.room, unjudged))
+    Shell.say("\n")
     return
   }
   if told.examples > 0 {
@@ -815,24 +828,28 @@ positional fn praise(
     }
     Shell.say(".")
   }
+  Shell.say(Sourcing.not_judged_words(&m.room, unjudged))
   Shell.say("\n")
 }
 
-// Says how many functions the memory check did not follow to their end, and with `--unjudged` which. Nothing else would
-// tell a use after a release there. In lines of JSON it goes where a command says what went wrong.
-positional fn say_unjudged(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked) {
-  var count: u32 = 0
+// Says how many functions the memory check did not follow to their end and how many rest on those, and with
+// `--unjudged` which. Nothing else would tell a use after a release there. Returns how many it did not follow. In lines
+// of JSON it goes where a command says what went wrong.
+positional fn say_unjudged(m: &Shell.Shell, v: &Verdicts.Book, asked: Asked) -> u32 {
   let names = stack(Lists.List(u8))
+  let calls = stack(Lists.List(u8))
+  let above = stack(Lists.List(u8))
   for one in v.lies {
-    count = sat(count + one.unjudged)
     m.room.push_all(&names, one.names)
+    m.room.push_all(&calls, one.calls)
+    m.room.push_all(&above, one.above)
   }
-  if count == 0 { return }
-  let json = asked.json
   let effort = asked.tries.effort
-  tell(Sourcing.unjudged_words(&m.room, count, names.used(), effort.memory_work, effort.memory_walks), json)
-  tell(if asked.unjudged then ":\n" else ". `puckc check .. --unjudged` lists them.\n", json)
-  if asked.unjudged { tell(names.used(), json) }
+  let work = effort.memory_work
+  let walks = effort.memory_walks
+  let words = Sourcing.report_words(&m.room, names.used(), calls.used(), above.used(), work, walks, asked.unjudged)
+  if words != "" { tell(words, asked.json) }
+  return Sourcing.lines_of(names.used())
 }
 
 positional fn tell(text: [u8], json: bool) { if json { Shell.warn(text) } else { Shell.say(text) } }

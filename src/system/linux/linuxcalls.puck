@@ -3,6 +3,8 @@
 /// binds them.
 interface LinuxCalls {
   fn futex() -> i64
+  /// Reads the names in a folder. The C library of Android has it under no name.
+  fn getdents64() -> i64
   /// `O_DIRECTORY`.
   fn directory_only() -> i32
 }

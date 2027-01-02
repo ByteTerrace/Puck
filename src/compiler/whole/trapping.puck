@@ -269,6 +269,8 @@ fn begin() -> bool {
 
 /// Fills [to] with how code runs here. Returns `false` where none can.
 export positional fn open(to: &Hosting.Host) -> bool {
+  // The code of blocks is that of x86-64, which no other processor may even try.
+  if not Cpu.is_there() { return false }
   let r = unsafe { &Root(address(root)) }
   if r.opened == 0 { r.opened = if begin() then 1 else 2 }
   if r.opened != 1 { return false }

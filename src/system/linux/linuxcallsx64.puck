@@ -2,4 +2,5 @@
 module LinuxCallsX64 implements LinuxCalls
 
 export fn futex() -> i64 { return 202 }
+export fn getdents64() -> i64 { return 217 }
 export fn directory_only() -> i32 { return 0x10000 }

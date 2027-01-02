@@ -599,6 +599,11 @@ positional fn cased(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingRuns.Tal
   if gone.count != 0 { t.tells(&m, ["no longer failing:", gone.used()]) }
   Landings.put_failing(&m.room, now, "cases/", &t.found.open)
   Landings.put_unrun(&m.room, now, &t.found.open)
+  let doubted = stack(Lists.List(u8))
+  Landings.put_doubted(&m.room, now, &doubted)
+  t.keeps_file(&m, &of, Landings.doubted_file, doubted.used())
+  let listed: [u8]? = m.read(of.in_baseline(&m, Landings.doubted_file))
+  Landings.put_newly_doubted(&m.room, listed else "", listed != none, doubted.used(), &t.found.notes)
   t.tells(&m, [m.room.decimal(total), " programs, t", of.before, " had ", m.room.decimal(had)])
   t.compared(&m, total)
 }
@@ -734,6 +739,8 @@ positional fn own_unjudged(m: &Shell.Shell, of: &LandingRuns.Setup, t: &LandingR
   let now = stack(Lists.List(u8))
   let whole = Landings.put_unjudged(&m.room, said, &now)
   let passed = Landings.report_of(said) != ""
+  // Those that rest on these are told, and no landing is held to their number.
+  Landings.put_resting(&m.room, said, &t.found.notes)
   let why = stack(Lists.List(u8))
   if passed and whole {
     t.keeps_file(&m, &of, file, now.used())

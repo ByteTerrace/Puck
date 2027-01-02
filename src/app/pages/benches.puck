@@ -18,6 +18,7 @@ import Paths
 import Requests
 import Screens
 import Servers
+import Services
 import Lists
 import Shelves
 import Sorts
@@ -35,6 +36,7 @@ import Supplies
 import SystemErrors
 import Texts
 import Utf8
+import WorldFolders
 
 /// The parts that the page and the editor in it can have.
 export const shop_parts: u32 = SiteWorkshop.most_parts
@@ -45,7 +47,10 @@ const most_line: u32 = 16384
 const rest: i64 = 350
 // How long after the last key an edit has the compiler begin anew, where it does not run.
 const late: i64 = 300
-const most_marked: u32 = 256
+// The most bytes of a file that somebody gives a world.
+const most_given: u64 = 1 << 30
+// The most bytes of a file that the app saves among the files of the user.
+const most_saved: u64 = 1 << 28
 
 /// Who has the keys.
 export enum Ears: u8 { shop = 0 editor = 1 world = 2 }
@@ -61,6 +66,14 @@ export struct Step {
   text: Parts.Written(256)
   was: Parts.Written(256)
   name: Parts.Written(256)
+}
+
+/// What the last step can take back.
+export enum Back: u8 {
+  nothing = 0
+  world = 1            /// A world that was deleted or set back.
+  file = 2             /// A source that was deleted.
+  rename = 3           /// A source that got another name, until somebody edits.
 }
 
 export struct Bench {
@@ -111,7 +124,7 @@ export struct Bench {
   exporter: Exporters.Exporter
   lines: [Line; 2]
   tool_line: Line
-  marks: [u64; most_marked]                 // What was in the sources before a command, by their lines.
+  ran: Parts.Written(64)                    // The folder of the world in which a command runs, or "".
   settings: Parts.Written(8192)
   files: Parts.Written(65536)               // All sources, a line for each.
   name: Parts.Written(64)                   // The world of the page.
@@ -136,9 +149,13 @@ export struct Bench {
   gives: bool
   // Whether the world was looked at for what it takes since somebody turned to it.
   has_asked: bool
-  // The world that the last step changed, which [BenchFiles.bring_back] has as it was, and the file to show then.
+  // What the last step can take back, the folder of the world that it changed, the source that it took away or
+  // renamed, and the name that a rename gave it.
+  back_is: Back = .nothing
   back: Parts.Written(64)
   back_file: Parts.Written(256)
+  back_added: Parts.Written(256)
+  reviewed: u64                             // What was in the file when the user was asked whether to revert it.
 }
 
 // ---- The page
@@ -260,6 +277,21 @@ positional fn take_sets(b: &Bench) {
 export positional fn close(b: &Bench) {
   Servers.end(&b.server)
   Servers.end(&b.tool)
+  if b.ran.count > 0 {
+    // What a command wrote until now is the user's too.
+    BenchFiles.with_room(&b.start, (room) {
+      let why = stack(SystemErrors.Failure)
+      let _ = WorldFolders.take_changes(
+        home = b.home.shown(),
+        folder = b.ran.shown(),
+        room = &room,
+        why = &why,
+        changed = (path, bytes) { },
+        gone = (path) { },
+      )
+    })
+    b.ran.set("")
+  }
   Exporters.end(&b.exporter)
   if b.is_open { Editor.hear_down(model = &b.editor, why = "") }
   b.is_open = false
@@ -276,7 +308,7 @@ positional fn tell_worlds(b: &Bench, room: &Supplies.Supply) {
   b.files.set(all.shortened())
   Editor.hear_files(model = &b.editor, all = b.files.shown())
   let own = stack(Texts.Writer(to = stack([u8; 4096])))
-  BenchFiles.own_worlds(b.home.shown(), b.plays.shown(), &own, &room)
+  BenchFiles.own_worlds(b.home.shown(), &own, &room)
   SiteWorkshop.hear_own(model = &b.model, all = own.shortened())
 }
 
@@ -564,6 +596,8 @@ positional fn send_editor(b: &Bench, event: Editor.Event, value: [u8], now: i64)
 // Writes an edit, which the compiler takes from there.
 positional fn keep(b: &Bench, path: [u8], text: [u8], now: i64) {
   if not BenchFiles.is_editable(path) { return }
+  // Taking a rename back would take the edit along. A command that renames writes here before it is over.
+  if b.back_is == .rename and not b.renames { b.back_is = .nothing }
   BenchFiles.with_room(&b.start, (room) {
     let is_kept = BenchFiles.write(b.home.shown(), path, text, &room, stack(SystemErrors.Failure))
     SiteWorkshop.hear_builds(model = &b.model)
@@ -774,28 +808,31 @@ export positional fn needs_world(b: &Bench, is_over: bool, now: i64) -> bool {
   return b.wants_world or (is_over and b.model.is_building)
 }
 
-// Keeps what is in the sources of the world before a command.
-positional fn mark_files(b: &Bench) {
-  BenchFiles.with_room(&b.start, (room) {
-    let all = stack(Texts.Cursor(rest = b.model.panel.files.shown()))
-    for k in 0..most_marked { b.marks[k] = BenchFiles.mark_of(b.home.shown(), all.read_part('\n'), &room) }
-  })
-}
-
-// Takes what a command changed in them as an edit of the user.
+// Makes what a command changed in the world that it began on the user's own, and gives the editor the same.
 positional fn hear_changes(b: &Bench, now: i64) {
+  if b.ran.count == 0 { return }
   BenchFiles.with_room(&b.start, (room) {
-    let all = stack(Texts.Cursor(rest = b.model.panel.files.shown()))
-    for k in 0..most_marked {
-      let path = all.read_part('\n')
-      if not BenchFiles.is_editable(path) or b.marks[k] == 0 { continue }
-      if BenchFiles.mark_of(b.home.shown(), path, &room) == b.marks[k] { continue }
-      let text = BenchFiles.read(b.home.shown(), path, &room) else { continue }
-      keep(&b, path, text, now)
-      Editor.hear_file(model = &b.editor, file = path, text = text, fixed = false, do = &b.do)
-      take_wants(&b, now)
+    let why = stack(SystemErrors.Failure)
+    let is_kept = WorldFolders.take_changes(
+      home = b.home.shown(),
+      folder = b.ran.shown(),
+      room = &room,
+      why = &why,
+      changed = (path, bytes) {
+        keep(&b, path, bytes, now)
+        Editor.hear_file(model = &b.editor, file = path, text = bytes, fixed = false, do = &b.do)
+        take_wants(&b, now)
+      },
+      gone = (path) {
+        Editor.hear_gone(model = &b.editor, file = path, do = &b.do)
+        take_wants(&b, now)
+      },
+    )
+    if not is_kept {
+      SiteWorkshop.hear_line(model = &b.model, kind = 2, text = "What the command changed could not all be kept.\n")
     }
   })
+  b.ran.set("")
 }
 
 // ---- What the page says
@@ -847,6 +884,9 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       }
       saves { save_file(&b, one.file) }
       compares { compare(&b, one.file) }
+      reviews {
+        BenchFiles.with_room(&b.start, (room) { b.reviewed = BenchFiles.mark_of(b.home.shown(), one.file, &room) })
+      }
       reverts { revert(&b, one.file, now) }
       arranges {
         BenchFiles.with_room(
@@ -923,7 +963,7 @@ positional fn told(b: &Bench, now: i64) {
 positional fn each_original(b: &Bench, room: &Supplies.Supply, does: fn(path: [u8], bytes: [u8])) {
   let folder = folder_of(&b, b.name.shown())
   if Shelves.place_of(b.plays.shown(), b.name.shown()) == none {
-    let _ = BenchFiles.begin_was(b.home.shown(), folder, &room, stack(SystemErrors.Failure))
+    let _ = WorldFolders.begin_was(b.home.shown(), folder, &room, stack(SystemErrors.Failure))
     BenchFiles.each_was(b.home.shown(), folder, &room, (path, bytes) { does(path = path, bytes = bytes) })
     return
   }
@@ -992,6 +1032,16 @@ positional fn compare(b: &Bench, path: [u8]) {
 
 // Has the file [path] be as it was. One that was not there goes, and the user can take that back.
 positional fn revert(b: &Bench, path: [u8], now: i64) {
+  var is_other = false
+  BenchFiles.with_room(&b.start, (room) { is_other = BenchFiles.mark_of(b.home.shown(), path, &room) != b.reviewed })
+  if is_other {
+    SiteWorkshop.hear_failed(
+      model = &b.model,
+      why = "The file changed since you were asked. Look at it again before you revert it.",
+    )
+    SiteWorkshop.hear_done(model = &b.model, name = "reverts")
+    return
+  }
   var is_back = false
   BenchFiles.with_room(&b.start, (room) {
     let home = b.home.shown()
@@ -1003,7 +1053,7 @@ positional fn revert(b: &Bench, path: [u8], now: i64) {
     let is_of_app = Shelves.place_of(b.plays.shown(), b.name.shown()) != none
     let is_written = if not is_back then false
         else if is_of_app
-        then BenchFiles.drop_file(home, path, &room, &why) and BenchFiles.write_tree(home, path, text, &room, &why)
+        then WorldFolders.drop_file(home, path, &room, &why) and BenchFiles.write_tree(home, path, text, &room, &why)
         else BenchFiles.write(home, path, text, &room, &why)
     if is_back and not is_written { tell_missing(&b, "The file could not be written.") }
     if is_written {
@@ -1087,14 +1137,17 @@ positional fn fill_data(b: &Bench, is_first: bool) {
   )
   with_data(&b, (all, objects, room) {
     let r = stack(Texts.Cursor(rest = all))
-    while r.rest != "" bound 256 {
+    while r.rest != "" bound greatest(u32) {
       let line = stack(Texts.Cursor(rest = r.read_part('\n')))
       let key = line.read_part(' ')
       if key == "" { continue }
       let path = room.joined([objects, line.rest])
       let why = stack(SystemErrors.Failure)
-      let saved = if line.rest == "" then "" else (FileSystem.read(path, BenchFiles.most_bytes, &room, &why) else "")
-      let has = SiteData.Saved(bytes = length(saved), saved = if length(saved) <= 64 then saved else "")
+      let seen = stack(Services.Seen)
+      let size: u64 = if line.rest != "" and FileSystem.look_at(path, true, &seen, &why) then seen.size else 0
+      // Only a few words are shown, so a store of any size is not read.
+      let saved = if size == 0 or size > 64 then "" else (FileSystem.read(path, 64, &room, &why) else "")
+      let has = SiteData.Saved(bytes = size, saved = saved)
       let _ = SiteData.hear_row(&data, key, has, line.rest != "")
     }
   })
@@ -1145,12 +1198,15 @@ positional fn take_look(b: &Bench, path: [u8]) {
       let n: u32 = sat(b.chooses - 1)
       b.chooses = 0
       let why = stack(SystemErrors.Failure)
-      let bytes = FileSystem.read(path, BenchFiles.most_bytes, &room, &why) else ""
-      if bytes != "" and FileSystem.write(given_path(&b, n, &room), bytes, .stored, FileSystem.How(), &why) {
+      let to = given_path(&b, n, &room)
+      let seen = stack(Services.Seen)
+      let is_copied = FileSystem.copy(path, to, most_given, .stored, FileSystem.How(), &room, &why)
+          and FileSystem.look_at(to, true, &seen, &why)
+      if is_copied and seen.size > 0 {
         if n == SiteData.most_rows {
           SiteWorkshop.hear_given(model = &b.model, name = Paths.name_of(path))
         } else {
-          SiteData.hear_picked(&b.model.data, n, Paths.name_of(path), length(bytes))
+          SiteData.hear_picked(&b.model.data, n, Paths.name_of(path), seen.size)
         }
       } else {
         tell_missing(&b, "That file could not be read.")
@@ -1210,16 +1266,19 @@ positional fn save_game(b: &Bench) {
   })
 }
 
-// Lets the user say where the file [own] of the app goes. Where the system has no dialog, it goes to their files.
+// Lets the user say where the file [own] of the app goes. Where the system has no dialog, it goes to their files, under
+// a name that nothing there has.
 positional fn save(b: &Bench, own: [u8], name: [u8], what: [u8], room: &Supplies.Supply) {
   let app = unsafe { &Stages.App(b.app) }
   let from = room.joined([b.home.shown(), own])
   if Stage.save_file(&app, room.joined([from, "\0"]), room.joined([name, "\0"])) { return }
   let why = stack(SystemErrors.Failure)
-  let to = room.joined([Stage.user_folder(&app, &room), "/", name])
-  let bytes: [u8]? = FileSystem.read(from, 1 << 28, &room, &why)
-  let is_there = bytes != none and FileSystem.write(to, bytes else "", .stored, FileSystem.How(), &why)
-  let text = if is_there then room.joined(["Saved ", what, " as ", to, "."]) else "The file could not be written."
+  var to: [u8]? = none
+  if let bytes = FileSystem.read(from, most_saved, &room, &why) {
+    to = WorldFolders.keep_new(Stage.user_folder(&app, &room), name, bytes, &room, &why)
+  }
+  let text = if let path = to then room.joined(["Saved ", what, " as ", path, "."])
+      else "The file could not be written."
   SiteWorkshop.hear_notice(model = &b.model, text = text, can_undo = false, stays = false)
 }
 
@@ -1314,20 +1373,26 @@ positional fn do_step(
   now: i64,
 ) -> bool {
   let home = b.home.shown()
-  let mine = room.joined([home, "/mine"])
+  let mine = room.joined([home, WorldFolders.own_part])
   let tree = room.joined([home, "/tree"])
   let name = b.name.shown()
   let folder = folder_of(&b, name)
   let file = b.step.file.shown()
   let text = b.step.text.shown()
-  // What can be taken back is so until the next step.
-  if b.step.what != .undoes { b.back.set("") b.back_file.set("") }
+  // What can be taken back is so until the next step. A deleted file comes back alone, so a new file leaves it so.
+  if b.step.what != .undoes and b.back_is != .nothing and not (b.step.what == .adds and b.back_is == .file) {
+    b.back_is = .nothing
+    SiteWorkshop.hear_notice(model = &b.model, text = "", can_undo = false, stays = false)
+  }
   match b.step.what {
     makes {
       for root in stack([mine, tree]) {
         let is_made = if text == "" then SiteSources.begins(root, starter, file, &room, &why)
             else SiteSources.copies(root, tree, folder_of(&b, text), file, &room, &why)
-        if not is_made { return false }
+        if not is_made {
+          WorldFolders.drop_new(home, file, &room)
+          return false
+        }
       }
       let was = stack(Parts.Written(256))
       was.set(b.step.was.shown())
@@ -1339,9 +1404,12 @@ positional fn do_step(
       }
     }
     takes {
-      let bytes = FileSystem.read(given_path(&b, SiteData.most_rows, &room), BenchFiles.most_bytes, &room, &why) else ""
-      if b.model.given.count == 0 or bytes == "" {
+      if b.model.given.count == 0 {
         SiteWorkshop.hear_failed(model = &b.model, why = "Choose a file first.")
+        return true
+      }
+      let bytes = FileSystem.read(given_path(&b, SiteData.most_rows, &room), BenchFiles.most_bytes, &room, &why) else {
+        SiteWorkshop.hear_failed(model = &b.model, why = "That file could not be read. Is it larger than 16 MiB?")
         return true
       }
       let is_one = Texts.ends_with(text = b.model.given.shown(), end = ".puck")
@@ -1349,6 +1417,7 @@ positional fn do_step(
         let said = stack(Texts.Writer(to = stack([u8; 400])))
         let is_made = if is_one then SiteSources.takes_one(root, bytes, file, &room, &why, &said)
             else SiteSources.unpacks(root, bytes, file, &room, &why, &said)
+        if not is_made { WorldFolders.drop_new(home, file, &room) }
         if not is_made and said.used == 0 { return false }
         if not is_made {
           SiteWorkshop.hear_failed(model = &b.model, why = said.shortened())
@@ -1360,34 +1429,37 @@ positional fn do_step(
       go(&b, file, now)
     }
     names {
-      if not BenchFiles.move_world(home, name, text, &room, &why) { return false }
+      if not WorldFolders.move_world(home, name, text, &room, &why) { return false }
       tell_worlds(&b, &room)
       go(&b, text, now)
     }
     deletes {
-      if not BenchFiles.keep_back(home, name, &room, &why) or not BenchFiles.drop_world(home, name, &room, &why) {
-        return false
-      }
+      if not WorldFolders.take_away(home, name, &room, &why) { return false }
       let gone = stack(Parts.Written(64))
       gone.set(name)
       tell_worlds(&b, &room)
       go(&b, Texts.nth_part(b.model.panel.worlds.shown(), '\n', 0), now)
+      b.back_is = .world
       b.back.set(gone.shown())
+      b.back_file.set("")
       tell_back(&b, room.joined(["Deleted the world ", gone.shown(), "."]), true)
     }
     restores {
-      if not BenchFiles.keep_back(home, folder, &room, &why) or not BenchFiles.drop_world(home, folder, &room, &why) {
-        return false
-      }
+      if not WorldFolders.take_away(home, folder, &room, &why) { return false }
       let front = room.joined(["/worlds/", folder, "/"])
       let is_laid = Shelves.each(all = worlds, does = (path, bytes) {
         not Texts.starts_with(text = path, front = front) or BenchFiles.write_tree(home, path, bytes, &room, &why)
       })
-      if not is_laid { return false }
+      if not is_laid {
+        let _ = WorldFolders.bring_back(home, folder, &room, stack(SystemErrors.Failure))
+        return false
+      }
       let back = room.joined([folder])
       tell_worlds(&b, &room)
       go(&b, room.joined([name]), now)
+      b.back_is = .world
       b.back.set(back)
+      b.back_file.set("")
       tell_back(&b, room.joined([SiteNames.title_of(b.name.shown()), " is as it came again."]), false)
     }
     adds {
@@ -1400,11 +1472,8 @@ positional fn do_step(
       SiteWorkshop.hear_builds(model = &b.model)
     }
     drops {
-      let bytes = BenchFiles.read(home, file, &room) else { return false }
-      if length(bytes) == 0 and file == "" { return false }
-      if not BenchFiles.keep_back(home, folder, &room, &why) or not BenchFiles.drop_file(home, file, &room, &why) {
-        return false
-      }
+      if not WorldFolders.set_aside(home, file, &room, &why) { return false }
+      b.back_is = .file
       b.back.set(folder)
       b.back_file.set(file)
       tell_worlds(&b, &room)
@@ -1416,38 +1485,81 @@ positional fn do_step(
       SiteWorkshop.hear_builds(model = &b.model)
     }
     moves {
-      if not BenchFiles.keep_back(home, folder, &room, &why) { return false }
+      let bytes = BenchFiles.read(home, file, &room) else { return false }
+      if not WorldFolders.keep_sources(home, folder, "/gone", &room, &why) { return false }
+      b.back_is = .rename
       b.back.set(folder)
       b.back_file.set(file)
-      let bytes = BenchFiles.read(home, file, &room) else { return false }
+      b.back_added.set(text)
       if SiteSources.module_in(bytes) == b.step.was.shown() and b.step.was.shown() != b.step.name.shown() {
         // The compiler gives the module its name in all sources, and then the file goes.
         b.renames = true
         command(&b, room.joined(["rename ", b.step.was.shown(), " ", b.step.name.shown(), " /worlds/", folder]), now)
+        // Nothing ran, so nothing will be over.
+        if b.ran.count == 0 { b.renames = false return false }
         return true
       }
       return end_move(&b, &room, &why, now)
     }
-    undoes {
-      let back = b.back.shown()
-      if back == "" { return true }
-      if not BenchFiles.bring_back(home, back, &room, &why) { return false }
-      let is_world = b.back_file.count == 0
-      let other = room.joined([back])
-      let shown = room.joined([b.back_file.shown()])
-      b.back.set("")
-      b.back_file.set("")
-      tell_worlds(&b, &room)
-      if is_world {
-        go(&b, if SiteNames.has_line(b.model.own.shown(), other) then other else name_in(&b, other), now)
-      } else {
-        show_file(&b, shown, now)
-        tell_sources(&b)
-        begin_world(&b, false, now)
-      }
-    }
+    undoes { return take_back(&b, &room, &why, now) }
     else { }
   }
+  return true
+}
+
+// Takes back what the last step did.
+positional fn take_back(b: &Bench, room: &Supplies.Supply, why: &SystemErrors.Failure, now: i64) -> bool {
+  let what = b.back_is
+  if what == .nothing { return true }
+  let home = b.home.shown()
+  let back = room.joined([b.back.shown()])
+  let file = room.joined([b.back_file.shown()])
+  let other = if SiteNames.has_line(b.model.own.shown(), back) then back else name_in(&b, back)
+  if what == .world {
+    if not WorldFolders.bring_back(home, back, &room, &why) { return false }
+    b.back_is = .nothing
+    tell_worlds(&b, &room)
+    go(&b, if SiteNames.has_line(b.model.own.shown(), back) then back else other, now)
+    return true
+  }
+  // The file is of the world in which it was deleted or renamed.
+  if folder_of(&b, b.name.shown()) != back { go(&b, other, now) }
+  if what == .file {
+    let gave = WorldFolders.give_back(home, file, &room, &why)
+    if gave == .failed { return false }
+    b.back_is = .nothing
+    if gave == .taken {
+      let said = room.joined([
+        "A file with the name ",
+        Texts.last_part(file, '/'),
+        " is there again, so the deleted one did not come back."
+      ])
+      tell_missing(&b, said)
+      return true
+    }
+  } else {
+    let is_back = WorldFolders.restore_sources(
+      home = home,
+      folder = back,
+      added = room.joined([b.back_added.shown()]),
+      room = &room,
+      why = &why,
+      changed = (path, bytes) {
+        Editor.hear_file(model = &b.editor, file = path, text = bytes, fixed = false, do = &b.do)
+        take_wants(&b, now)
+      },
+      gone = (path) {
+        Editor.hear_gone(model = &b.editor, file = path, do = &b.do)
+        take_wants(&b, now)
+      },
+    )
+    if not is_back { return false }
+    b.back_is = .nothing
+  }
+  tell_worlds(&b, &room)
+  show_file(&b, file, now)
+  tell_sources(&b)
+  begin_world(&b, false, now)
   return true
 }
 
@@ -1488,7 +1600,7 @@ positional fn end_move(b: &Bench, room: &Supplies.Supply, why: &SystemErrors.Fai
   }
   let bytes = BenchFiles.read(home, was, &room) else { return false }
   if not BenchFiles.write(home, to, bytes, &room, &why) { return false }
-  for one in stack([was, from]) { if one != to and not BenchFiles.drop_file(home, one, &room, &why) { return false } }
+  for one in stack([was, from]) { if one != to and not WorldFolders.drop_file(home, one, &room, &why) { return false } }
   Editor.hear_gone(model = &b.editor, file = from, do = &b.do)
   take_wants(&b, now)
   tell_worlds(&b, &room)
@@ -1509,36 +1621,43 @@ positional fn command(b: &Bench, line: [u8], now: i64) {
   SiteWorkshop.hear_line(model = &b.model, kind = 3, text = said.shortened())
   Servers.end(&b.tool)
   b.tool_line.count = 0
-  mark_files(&b)
+  // A command that this one ends has changed what it has changed.
+  hear_changes(&b, now)
   BenchFiles.with_room(&b.start, (room) {
-    let words = stack([[u8]; 40])
-    var count: u32 in 0..=40 = 0
-    let r = stack(Texts.Cursor(rest = own.shown()))
-    while r.rest != "" and count < 32 bound 1200 {
-      if r.consume_prefix(" ") { continue }
-      let is_quoted = r.consume_prefix("\"")
-      let word = r.read_part(if is_quoted then '"' else ' ')
-      // A path begins where that of the site does.
-      let is_path = Texts.starts_with(text = word, front = "/")
-      words[count] = if is_path then room.joined([b.home.shown(), "/tree", word]) else word
-      count += 1
+    let folder = folder_of(&b, b.name.shown())
+    let no = stack(SystemErrors.Failure)
+    if not WorldFolders.keep_sources(b.home.shown(), folder, "/before", &room, &no) {
+      SiteWorkshop.hear_line(model = &b.model, kind = 2, text = "The sources could not be kept, so nothing ran.\n")
+    } else {
+      b.ran.set(folder)
+      let words = stack([[u8]; 40])
+      var count: u32 in 0..=40 = 0
+      let r = stack(Texts.Cursor(rest = own.shown()))
+      while r.rest != "" and count < 32 bound 1200 {
+        if r.consume_prefix(" ") { continue }
+        let is_quoted = r.consume_prefix("\"")
+        let word = r.read_part(if is_quoted then '"' else ' ')
+        // A path begins where that of the site does.
+        let is_path = Texts.starts_with(text = word, front = "/")
+        words[count] = if is_path then room.joined([b.home.shown(), "/tree", word]) else word
+        count += 1
+      }
+      if own.shown() == "check --fix" {
+        words[min(count, 39)] = room.joined([b.home.shown(), "/tree/worlds/", folder])
+        count = min(count + 1, 40)
+      }
+      let program = b.compiler.shown()
+      let is_begun = Servers.begin(
+        &b.tool,
+        unsafe { &Stages.App(b.app) },
+        program[0..sat(length(program) - 1)],
+        words[0..count],
+        room.joined([b.home.shown(), "/tree"]),
+        true,
+        stack(SystemErrors.Failure),
+      )
+      if not is_begun { SiteWorkshop.hear_line(model = &b.model, kind = 2, text = "The compiler could not start.\n") }
     }
-    if own.shown() == "check --fix" {
-      let folder = Shelves.place_of(b.plays.shown(), b.name.shown()) else Shelves.Place(folder = b.name.shown())
-      words[min(count, 39)] = room.joined([b.home.shown(), "/tree/worlds/", folder.folder])
-      count = min(count + 1, 40)
-    }
-    let program = b.compiler.shown()
-    let is_begun = Servers.begin(
-      &b.tool,
-      unsafe { &Stages.App(b.app) },
-      program[0..sat(length(program) - 1)],
-      words[0..count],
-      room.joined([b.home.shown(), "/tree"]),
-      true,
-      stack(SystemErrors.Failure),
-    )
-    if not is_begun { SiteWorkshop.hear_line(model = &b.model, kind = 2, text = "The compiler could not start.\n") }
   })
 }
 

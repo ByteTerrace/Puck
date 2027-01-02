@@ -138,6 +138,8 @@ export struct Look {
   wrong: u32                /// How many of the messages are mistakes.
   went: bool                /// Whether the check left the command [Order.by] something to do.
   mended: [u8]              /// The program with the edits of all messages.
+  /// The functions that the memory check did not judge whole and those that rest on them.
+  doubts: Sourcing.Doubts
 }
 
 /// The sources of the program of the file [path] with the [text], its path as messages show it, or `none` once this
@@ -222,6 +224,7 @@ export positional fn look(m: &Shell.Shell, sources: [Assembling.Source], order: 
   }
   if to.went and order.by == .compose { compose(&m, sources, order, &to, &edits) }
   to.mended = with(&m, first.text, edits.used(), .placeholder)
+  for n in 0..h.program.shown.count { Sourcing.doubts_of(&h.program, n, &m.room, &to.doubts) }
   Making.close(&h)
   return not m.lacks() or Checkouts.no_memory()
 }
@@ -492,6 +495,21 @@ export positional fn mend(m: &Shell.Shell, path: [u8], first: &Look, order: Orde
 
 // ---- One file
 
+// Says which functions of the program of [found] the memory check did not judge whole, beside the verdict, since in
+// such a function a case tests nothing for memory, and returns how many. With [lists] it names them.
+positional fn say_unjudged(m: &Shell.Shell, found: &Look, effort: Effort.Effort, json: bool, lists: bool) -> u32 {
+  let names = found.doubts.names.used()
+  let calls = found.doubts.calls.used()
+  let above = found.doubts.above.used()
+  let work = effort.memory_work
+  let walks = effort.memory_walks
+  let words = Sourcing.report_words(&m.room, names, calls, above, work, walks, lists)
+  if words != "" {
+    if json { Shell.warn(words) } else { Shell.say(words) }
+  }
+  return Sourcing.lines_of(names)
+}
+
 /// Judges the file at [path] as `check --each` does and says what is wrong with it, with [json] as a line of JSON.
 /// Returns the exit code.
 export positional fn judge_file(m: &Shell.Shell, path: [u8], json: bool, tries: Examining.Tries) -> u32 {
@@ -588,6 +606,9 @@ positional fn judge(
     m.room.push_all(&to, "the system gives no memory to check this\n")
     return
   }
+  // It goes beside what differs, which alone fails a case. With `--json` it is no line of that, and `--each` looks for
+  // it in all that a run says.
+  let _ = say_unjudged(&m, &found, tries.effort, true, false)
   if by != .check and not found.went {
     m.room.push_all(
       &to,
@@ -639,13 +660,14 @@ export positional fn unrun_words(room: &Supplies.Supply, sources: [Assembling.So
   ])
 }
 
-/// Checks the program of [sources], among which some are cases, and says where what is told is not what they say.
-/// Returns the exit code.
+/// Checks the program of [sources], among which some are cases, and says where what is told is not what they say. With
+/// [lists] the functions that the memory check did not judge whole are named. Returns the exit code.
 export positional fn together(
   m: &Shell.Shell,
   sources: [Assembling.Source],
   json: bool,
   tries: Examining.Tries,
+  lists: bool,
 ) -> u32 {
   var by: Expectations.By = .check
   for one in sources {
@@ -661,11 +683,17 @@ export positional fn together(
   put_differences(&m, sources, &found, &text)
   // What was not tried or judged is said beside the verdict, so that no run passes over it in silence.
   if json { Shell.warn(found.notes.used()) } else { Shell.say(found.notes.used()) }
+  let unjudged = say_unjudged(&m, &found, tries.effort, json, lists)
   if text.count == 0 {
     let unrun = unrun_words(&m.room, sources)
     if not json {
-      Shell.say(if unrun == "" then "All checks passed. The diagnostics match the case.\n"
-          else m.room.joined(["No check failed. The diagnostics match the case. ", unrun, ".\n"]))
+      let first: [u8] = if unjudged != 0 then Sourcing.not_every_function
+          else if unrun == "" then "All checks passed."
+          else "No check failed."
+      Shell.say(m.room.joined([first, " The diagnostics match the case."]))
+      if unrun != "" { Shell.say(m.room.joined([" ", unrun, "."])) }
+      Shell.say(Sourcing.not_judged_words(&m.room, unjudged))
+      Shell.say("\n")
     } else if unrun != "" {
       Shell.warn(m.room.joined([unrun, ".\n"]))
     }

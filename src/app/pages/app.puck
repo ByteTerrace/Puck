@@ -454,7 +454,10 @@ positional fn start_world(s: &Shell) {
 positional fn begin_world(s: &Shell, room: &Supplies.Supply, name: [u8]) -> bool {
   let why = stack(SystemErrors.Failure)
   let place = Shelves.place_of(offered(&s, &room), name) else {
-    return tell_wrong(&s, "The app has no such world.\n")
+    return tell_wrong(
+      &s,
+      "The app has no such world, or a world of yours has its name. Rename yours to play this one.\n",
+    )
   }
   let home = Stage.own_folder(&s.app, &room)
   let host = Stage.program(&s.app, "puckhost", &room)
@@ -487,7 +490,11 @@ positional fn offered(s: &Shell, room: &Supplies.Supply) -> [u8] {
       if Texts.nth_part(line, ' ', 0) == card.name { room.push_all(&to, line) room.push(&to, '\n') }
     }
   }
-  return to.used()
+  let own = stack(Texts.Writer(to = stack([u8; 4096])))
+  BenchFiles.own_worlds(Stage.own_folder(&s.app, &room), &own, &room)
+  let left = stack(Lists.List(u8))
+  Shelves.without_own(to.used(), own.shortened(), &left, &room)
+  return left.used()
 }
 
 positional fn lay_out_tree(
@@ -576,7 +583,6 @@ positional fn open_bench(s: &Shell, name: [u8]) {
   BenchFiles.with_room(&s.bench.start, (room) {
     let home = Stage.own_folder(&s.app, &room)
     let is_there = lay_out_tree(&s, &room, home, Stage.program(&s.app, "puckhost", &room), &why)
-    if not is_there { Stage.log("the files of the workshop could not be written\0") }
     Benches.open(
       b = &s.bench,
       app = &s.app,
@@ -586,6 +592,15 @@ positional fn open_bench(s: &Shell, name: [u8]) {
       name = name,
       now = clock(),
     )
+    if not is_there {
+      Stage.log("the files of the workshop could not be written\0")
+      SiteWorkshop.hear_notice(
+        model = &s.bench.model,
+        text = "The files of the workshop could not be written. Is the storage full?",
+        can_undo = false,
+        stays = true,
+      )
+    }
   })
 }
 
