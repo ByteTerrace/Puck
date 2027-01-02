@@ -359,6 +359,8 @@ positional fn say_wrong(s: &Shell, text: [u8]) {
 // and [end_slowly] gives back what it had once it is over.
 positional fn stop_world(s: &Shell, milliseconds: u32) {
   if Panes.state_of(&s.pane) == .none { return }
+  // A world that is held would never come to save.
+  Panes.pace(&s.pane, 1, 0)
   unsafe { Panes.show(&s.pane, &s.app, Stages.Box(), Stages.Box()) }
   s.is_ending = true
   end_slowly(&s, milliseconds)
@@ -440,6 +442,7 @@ positional fn tend_bench(s: &Shell, h: &Held) {
   if not s.is_away and Benches.needs_world(&b, is_over, clock()) {
     if is_over { begin_bench(&s) } else if not s.is_ending { stop_world(&s, 0) }
   }
+  if let pace = Benches.take_pace(&b) { Panes.pace(&s.pane, pace.rate, pace.more) }
   if b.link.count > 0 {
     let link = stack(Parts.Written(2048))
     link.set(b.link.shown())
@@ -560,6 +563,10 @@ positional fn touched(s: &Shell, h: &Held) {
       at = at,
     )
     if is_world { PlayerHands.touch(&s.pane, bench_box(&s), touch) }
+    // The editor has the keys from the start. The keyboard of the screen only comes once a finger went into a text.
+    if touch.does == .up and not touch.is_mouse {
+      Stage.show_keyboard(&s.app, Benches.writes(&s.bench, &h.screen, &h.inner))
+    }
     return
   }
   let _ = took(&s, &h, Fingers.hear(f = &s.finger, touch = touch, at = at, holds = false, clock = clock()))

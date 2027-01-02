@@ -3,6 +3,7 @@
 module PaneHosts
 import Bytes
 import PaneWires
+import PlayClocks
 import Stage
 import Stages
 import Startup
@@ -42,6 +43,17 @@ unsafe {
     fn c_manners_flags(attributes: ptr, flags: i16) -> i32 as "posix_spawnattr_setflags" version "GLIBC_2.2.5"
     fn c_manners_mask(attributes: ptr, mask: ptr) -> i32 as "posix_spawnattr_setsigmask" version "GLIBC_2.2.5"
     fn c_go(folder: ptr) -> i32 as "chdir" version "GLIBC_2.2.5"
+    fn c_time(clock: i32, to: ptr) -> i32 as "clock_gettime" version "GLIBC_2.17"
+    fn c_memory_file(name: ptr, flags: u32) -> i32 as "memfd_create" version "GLIBC_2.27"
+    fn c_size(file: i32, bytes: i64) -> i32 as "ftruncate" version "GLIBC_2.2.5"
+    fn c_map(
+      address: ptr,
+      length: u64,
+      protection: i32,
+      flags: i32,
+      file: i32,
+      offset: i64,
+    ) -> ptr as "mmap" version "GLIBC_2.2.5"
     fn c_find(library: ptr, name: ptr) -> ptr as "dlsym" version "GLIBC_2.34"
   }
 }
@@ -62,9 +74,11 @@ const said_at = 1
 const errors_at = 2
 const socket_at = 3
 const bond_at = 4
+const clock_at = 5
 // The host counts from 1, so that 0 is none (`Os.Bond`).
 const bond_word: [u8] = "5\0"
 const socket_word: [u8] = "3\0"
+const clock_word: [u8] = "5\0"
 // Numbers from here on are none of these.
 const free_files = 64
 
@@ -86,6 +100,9 @@ export struct Host {
   lock: u32
   hears: ptr
   given: ptr
+  // The time of the world ([PlayClocks]), and the file with it.
+  clock: ptr
+  clock_file: i32
   /// How it ended, once [state_of] says that it is over.
   code: u32
   text: [u8; said_most]
@@ -176,8 +193,19 @@ export positional unsafe fn begin(
   all[min(count, most_words + 1)] = "--owner\0"
   all[min(count, most_words + 1) + 1] = address(bond_word)
   let named = stack([u8; 64])
-  name_socket(named)
-  take_variables(&p, address(named), if more == "" then null else address(more))
+  name_file(named, PaneWires.variable, socket_word)
+  let clocked = stack([u8; 64])
+  name_file(clocked, PlayClocks.variable, clock_word)
+  let has_clock = open_clock(&p)
+  if has_clock {
+    good = c_action_give(actions = address(actions), from = p.clock_file, to = clock_at) == 0 and good
+  }
+  take_variables(
+    &p,
+    address(named),
+    if more == "" then null else address(more),
+    if has_clock then address(clocked) else null,
+  )
   let process = stack([0i32])
   let code = if good
       then c_spawn(
@@ -217,28 +245,60 @@ positional unsafe fn failed(files: [i32], why: [u8]) -> bool {
   return false
 }
 
-// Writes the variable with the number of the socket, and a NUL.
-positional fn name_socket(to: &[u8]) {
+// Has the memory with the time of the world be there, as of a world that nobody held yet.
+positional unsafe fn open_clock(p: &Host) -> bool {
+  if p.clock == null {
+    let file = c_memory_file(name = "puck clock\0", flags = 1)     // MFD_CLOEXEC
+    if file < 0 { return false }
+    p.clock_file = above(file)
+    if p.clock_file < 0 or c_size(file = p.clock_file, bytes = i64(PlayClocks.bytes)) != 0 { return false }
+    let at = c_map(
+      address = null,
+      length = PlayClocks.bytes,
+      protection = 3,
+      flags = 1,
+      file = p.clock_file,
+      offset = 0,
+    )
+    if u64(at) == greatest(u64) { return false }
+    p.clock = at
+  }
+  PlayClocks.Clock(p.clock) = PlayClocks.Clock()
+  return true
+}
+
+/// Has the world go on at [rate] of the time of the system, which is 0 to hold it, and has it be [more] nanoseconds
+/// later at once. That lasts until the next world begins.
+export positional fn pace(p: &Host, rate: fixed64 in 0..=16, more: u64) {
+  // The time that the host goes by (CLOCK_MONOTONIC), which stands while the machine sleeps.
+  let time = stack([u64(0), 0])
+  let _ = unsafe { c_time(clock = 1, to = address(time)) }
+  let now = sat(sat(time[0] * 1000000000) + time[1])
+  unsafe { PlayClocks.write(p.clock, now, u64(clamp(floor(rate * PlayClocks.whole), 0, 1 << 20)), more) }
+}
+
+// Writes the variable [name] with the number [file], both with a NUL behind it, and a NUL.
+positional fn name_file(to: &[u8], name: [u8], file: [u8]) {
   let w = stack(Texts.Writer(to = &to))
-  w.write(PaneWires.variable[0..length(PaneWires.variable) - 1])
+  w.write(name[0..sat(length(name) - 1)])
   w.write("=")
-  w.write(socket_word)
+  w.write(file)
 }
 
 example {
   let to = stack([u8; 64])
-  name_socket(to)
+  name_file(to, PaneWires.variable, socket_word)
   to[0..12] == "PUCK_PANE=3\0"
 }
 
-// The variables that the host gets: [one], [more] if there is one, and those of this process as they are now.
-positional unsafe fn take_variables(p: &Host, one: ptr, more: ptr) {
+// The variables that the host gets: [one], [more] and [clock] if they are there, and those of this process as they are now.
+positional unsafe fn take_variables(p: &Host, one: ptr, more: ptr, clock: ptr) {
   p.variables[0] = one
-  p.variables[1] = more
-  var count: u32 = if more == null then 1 else 2
+  var count: u32 = 1
+  for other in stack([more, clock]) { if other != null { p.variables[count] = other count += 1 } }
   let place = c_find(library = null, name = "environ")
   let all = if place == null then null else load(ptr, place)
-  for k in 0..length(p.variables) - 3 {
+  for k in 0..length(p.variables) - 4 {
     let word = if all == null then null else load(ptr, all + 8 * k)
     if word == null { break }
     p.variables[count] = word

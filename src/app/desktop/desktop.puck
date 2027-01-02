@@ -195,6 +195,9 @@ export positional fn log(text: [u8]) {
 }
 
 export positional fn show_keyboard(app: &Stages.App, is_shown: bool) { }
+// The workshop keeps what it copied itself until the window owns a selection of X.
+export positional fn copy(app: &Stages.App, text: [u8]) { }
+export positional fn paste(app: &Stages.App, does: fn(text: [u8])) { }
 
 positional fn variable(own: Own, name: [u8], room: &Supplies.Supply) -> [u8] {
   let to: &[u8] = room.zeros(4096)

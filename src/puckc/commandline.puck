@@ -15,7 +15,7 @@ export const variable_front: [u8] = "PUCK_"
 /// Those that are read, each by its whole name: by the push hook of this repository, by the app, which has its files at
 /// the first of the others, and by a world that the app shows in a page of its own.
 const read_variables: [[u8]] = [
-  "PUCK_ALLOW_MAIN_PUSH", "PUCK_ALLOW_FORCE_PUSH", "PUCK_HOME", "PUCK_PANE", "PUCK_PARENT"
+  "PUCK_ALLOW_MAIN_PUSH", "PUCK_ALLOW_FORCE_PUSH", "PUCK_HOME", "PUCK_PANE", "PUCK_PARENT", "PUCK_CLOCK"
 ]
 
 /// What the names of the credentials and places of the live trials begin with, which stay in the environment.

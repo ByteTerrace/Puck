@@ -16,6 +16,10 @@ interface Stage {
   positional fn log(text: [u8]) node
   /// Shows the keyboard of the screen, or puts it away. A desktop has none.
   positional fn show_keyboard(app: &Stages.App, is_shown: bool) node
+  /// Puts [text], which ends with a NUL, where every app can paste it from.
+  positional fn copy(app: &Stages.App, text: [u8]) node
+  /// Gives the text that another app or this one copied last to [does], if the system has one.
+  positional fn paste(app: &Stages.App, does: fn(text: [u8])) node
   /// The folder in which the app keeps its files.
   positional fn own_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] node
   /// The path of the program [name] that came with the app, with a NUL behind it.

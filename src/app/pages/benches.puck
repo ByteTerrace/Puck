@@ -78,6 +78,9 @@ export struct Bench {
   /// Where the editor and the world are, in pixels of the page.
   place: Panels.Box
   stage: Panels.Box
+  // The world is to go on otherwise than until now, or its time by some steps.
+  changes_pace: bool
+  steps: u32
   is_filled: bool                           // The world has the whole page.
   held_by: Ears                             // Who has the pointer until it is let go.
   is_held: bool
@@ -138,6 +141,8 @@ export fn open(b: &Bench, app: &Stages.App, home: [u8], compiler: [u8], plays: [
   SiteWorkshop.hear_folders(model = &b.model, all = folders.shortened())
   SiteWorkshop.hear_held(model = &b.model, is = false)
   SiteWorkshop.hear_own_menus(model = &b.model)
+  // The room of a page begins with zeros.
+  b.model.pace = SiteWorkshop.normal_pace
   let asked = stack(Parts.Written(64))
   asked.set(name)
   BenchFiles.with_room(&b.start, (room) {
@@ -170,7 +175,7 @@ positional fn show_settings(b: &Bench) {
     model = &b.model,
     expands = not SiteNames.has_line(all, "hover compact"),
     maps = not SiteNames.has_line(all, "map no"),
-    waits = b.model.sets[.waits],
+    waits = not SiteNames.has_line(all, "wait no"),
   )
 }
 // Takes what somebody set on the page into the settings of the editor.
@@ -180,11 +185,12 @@ positional fn take_sets(b: &Bench) {
   while r.rest != "" bound 8192 {
     let line = r.read_part('\n')
     let name = Texts.nth_part(line, ' ', 0)
-    if line == "" or name == "hover" or name == "map" { continue }
+    if line == "" or name == "hover" or name == "map" or name == "wait" { continue }
     for part in stack([line, "\n"]) { w.write(part) }
   }
   w.write(if b.model.sets[.expands] then "hover expanded\n" else "hover compact\n")
   w.write(if b.model.sets[.maps] then "map yes\n" else "map no\n")
+  w.write(if b.model.sets[.waits] then "wait yes\n" else "wait no\n")
   b.settings.set(w.shortened())
   tell_settings(&b)
   BenchFiles.with_room(&b.start, (room) {
@@ -290,6 +296,10 @@ positional fn take_wants(b: &Bench, now: i64) { b.later.take_all(&b.do, now) }
 // ---- The world
 
 positional fn begin_world(b: &Bench, fresh: bool, now: i64) {
+  SiteWorkshop.hear_held(model = &b.model, is = b.model.sets[.waits])
+  b.model.is_building = true
+  b.model.has_begun = false
+  b.model.has_fallen = false
   b.wants_world = true
   b.is_fresh = fresh
   b.begins_at = now
@@ -314,6 +324,7 @@ export positional fn words_of(b: &Bench, room: &Supplies.Supply, to: &[[u8]; 6])
 export positional fn hear_begun(b: &Bench, is_begun: bool) {
   b.wants_world = false
   b.is_fresh = false
+  b.changes_pace = true
   for k in 0..2 { b.lines[k].count = 0 }
   b.lines[1].kind = .wrong
   b.needs_lay = true
@@ -365,6 +376,8 @@ positional fn hear_whole(b: &Bench, own: &Line) {
   }
   SiteWorkshop.hear_line(model = &b.model, kind = u32(own.kind), text = text)
   if Texts.starts_with(text = text, front = "world ") and Texts.find(text = text, part = " accepted ") != none {
+    // One that is held shows how it begins, which its first steps draw.
+    if b.model.is_held and not b.model.has_begun { b.changes_pace = true b.steps = 2 }
     SiteWorkshop.hear_began(model = &b.model)
   }
   if Texts.find(text = text, part = "edit applied") != none { SiteWorkshop.hear_rested(model = &b.model) }
@@ -394,9 +407,13 @@ positional fn send_editor(b: &Bench, event: Editor.Event, value: [u8], now: i64)
       shows { b.file.set(one.file) tell_sources(&b) }
       gathers { b.gathers = true }
       sets {
-        b.settings.set(one.text)
+        // The editor does not know that one, which is of the page.
+        let waits = b.model.sets[.waits]
+        let all = stack(Texts.Writer(to = stack([u8; 8192])))
+        for part in stack([one.text, if waits then "" else "\nwait no\n"]) { all.write(part) }
+        b.settings.set(all.shortened())
         show_settings(&b)
-        BenchFiles.with_room(&b.start, (room) { let _ = BenchFiles.write_setting(home, "editor", one.text, &room) })
+        BenchFiles.with_room(&b.start, (room) { let _ = BenchFiles.write_setting(home, "editor", b.settings.shown(), &room) })
       }
       diagnostics {
         if one.file == b.file.shown() {
@@ -577,7 +594,7 @@ export positional fn tend(b: &Bench, screen: &Screens.Screen, inner: &Screens.Sc
 export positional fn due(b: &Bench) -> i64? {
   if not b.is_open { return none }
   var first: i64? = b.later.first_due()
-  if b.needs_lay or b.link.count > 0 or b.step.is_there { return 0 }
+  if b.needs_lay or b.link.count > 0 or b.step.is_there or b.changes_pace { return 0 }
   if b.rests_at != 0 { first = min(first else b.rests_at, b.rests_at) }
   if b.is_due { first = min(first else b.begins_at, b.begins_at) }
   return first
@@ -655,11 +672,13 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
         b.step.name.set(one.name)
       }
       fills { b.is_filled = true listen(&b, .world) }
-      menu, steps { }
+      menu { }
       holds {
-        SiteWorkshop.hear_held(model = &b.model, is = false)
-        tell_missing(&b, "The app cannot pause a world yet.")
+        b.changes_pace = true
+        if one.is_yes { listen(&b, .editor) }
       }
+      steps { b.changes_pace = true b.steps = sat(b.steps + 1) }
+      paces { b.changes_pace = true }
       takes, brings {
         SiteWorkshop.hear_failed(model = &b.model, why = "The app cannot open files yet.")
         SiteWorkshop.hear_done(model = &b.model, name = "takes")
@@ -692,6 +711,19 @@ positional fn tell_about(b: &Bench) {
 }
 
 // ---- Steps with worlds and files
+
+/// At which rate a world goes on, and how many nanoseconds later it is at once.
+export struct Pace { rate: fixed64 in 0..=16 more: u64 }
+
+/// How the world is to go on, if that changed.
+export positional fn take_pace(b: &Bench) -> Pace? {
+  if not b.changes_pace { return none }
+  b.changes_pace = false
+  let more = u64(b.steps) * 1000000000 / 60
+  b.steps = 0
+  let pace = SiteWorkshop.paces[b.model.pace % length(SiteWorkshop.paces)].hundredths
+  return Pace(rate = if b.model.is_held then 0 else clamp(fixed64(pace) / 100, 0, 16), more = more)
+}
 
 /// Whether something has to be done on the disk.
 export positional fn has_step(b: &Bench) -> bool { return b.step.is_there }
@@ -1039,6 +1071,15 @@ positional fn unfill(b: &Bench) {
   b.needs_lay = true
 }
 
+/// Whether the user is in a text of the page or of the editor, and not only came by.
+export positional fn writes(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen) -> bool {
+  return match b.ears {
+    world { false }
+    editor { Panels.is_writing(&b.desk, &inner) }
+    shop { Panels.is_writing(&b.shop, &screen) }
+  }
+}
+
 /// Whether the keys go to the world.
 export positional fn plays(b: &Bench) -> bool { return b.ears == .world }
 
@@ -1188,7 +1229,10 @@ positional fn take_shop(b: &Bench, done: &Gestures.Done(SiteWorkshop.Event), now
   if let link = done.follows { b.link.set(b.shop.ui.text_of(b.shop.ui.parts[link % shop_parts].link)) }
   if let event = done.event { send_shop(&b, event, b.value.text_of(), now) serve(&b, now) }
 }
-positional fn copy(b: &Bench, text: [u8]) { b.copied.set(text) }
+positional fn copy(b: &Bench, text: [u8]) {
+  b.copied.set(text)
+  BenchFiles.with_room(&b.start, (room) { Stage.copy(unsafe { &Stages.App(b.app) }, room.joined([text, "\0"])) })
+}
 
 /// Takes a [key] for the page or the editor. The caller gives those for the world to it while it [plays], but for F6,
 /// which is the page's own.
@@ -1197,7 +1241,10 @@ export fn pressed(b: &Bench, screen: &Screens.Screen, inner: &Screens.Screen, ar
   if not key.is_down { return }
   var given = Keymaps.given_of(key)
   let is_paste = given.chord.character == 'v' and given.chord.held == Parts.Held.command
-  if is_paste { given = Gestures.Given(typed = b.copied.shown()) }
+  if is_paste {
+    Stage.paste(unsafe { &Stages.App(b.app) }, (text) { b.copied.set(text) })
+    given = Gestures.Given(typed = b.copied.shown())
+  }
   if b.is_filled and given.chord.key == .f6 { unfill(&b) listen(&b, .editor) return }
   let owner: Ears = if is_covered(&b) or b.ears == .shop or given.chord.key == .f6 then .shop else .editor
   hear_given(&b, &screen, &inner, around, owner, given)

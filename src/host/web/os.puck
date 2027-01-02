@@ -529,6 +529,8 @@ export fn now_ns() -> u64 { return unsafe { now_of_page() } }
 
 /// What a timer shows that only goes forward.
 export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
+/// Returns what the worlds take for the time.
+export fn played() -> Timers.Reading { return timer() }
 
 /// The seconds since 1970.
 fn unix_seconds() -> u64 { return unsafe { seconds_of_page() } }

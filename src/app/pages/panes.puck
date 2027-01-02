@@ -23,6 +23,9 @@ interface Panes {
   positional unsafe fn show(p: &Stages.Pane, app: &Stages.App, place: Stages.Box, free: Stages.Box) node
   /// Has the world draw [size] pixels from now on.
   positional fn resize(p: &Stages.Pane, size: u32x2) node
+  /// Has the world go on at [rate] of the time of the system, which is 0 to hold it, and has it be [more] nanoseconds
+  /// later at once. That lasts until the next world begins.
+  positional fn pace(p: &Stages.Pane, rate: fixed64 in 0..=16, more: u64) node
   /// Tells the world what the player did. A world that has ended hears nothing.
   positional fn tell(p: &Stages.Pane, one: WebInput.Heard) node
   /// Gives what the host said since the last time to [does], piece by piece. Returns whether that was anything.

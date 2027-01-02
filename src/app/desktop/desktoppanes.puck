@@ -176,6 +176,9 @@ positional unsafe fn child_of(p: Pane) -> u64 {
 // The page asks for it at the place that it has now.
 export positional fn resize(p: &Stages.Pane, size: u32x2) { }
 
+export positional fn pace(p: &Stages.Pane, rate: fixed64 in 0..=16, more: u64) {
+  PaneHosts.pace(unsafe { &Pane(own_of(&p)).host }, rate, more)
+}
 export positional fn tell(p: &Stages.Pane, one: WebInput.Heard) {
   PaneHosts.tell(unsafe { &Pane(own_of(&p)).host }, one)
 }

@@ -2206,6 +2206,8 @@ fn now_ns() -> u64 {
 
 /// What a timer shows that only goes forward.
 export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
+/// Returns what the worlds take for the time.
+export fn played() -> Timers.Reading { return timer() }
 
 /// Returns wall-clock seconds since the Unix epoch: the clock of the firmware at the start, and the counter since.
 fn unix_seconds() -> u64 { return unsafe { wrap(Machine(m()).seconds_first + now_ns() / 1000000000) } }

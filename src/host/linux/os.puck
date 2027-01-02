@@ -8,6 +8,7 @@ import Instants
 import Integers
 import LinuxKind
 import Pages
+import PlayClocks
 import StopWords
 import Texts
 import Timers
@@ -1097,6 +1098,37 @@ export fn now_ns() -> u64 {
 
 /// Returns what `CLOCK_MONOTONIC` shows (for pacing and timeouts, never simulation).
 export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
+
+// Where the page of memory is by which an app holds the worlds of this host, 1 for none, or 0 before the first look.
+unsafe { cell play_clock }
+
+/// Returns what the worlds take for the time: that of [timer], unless an app that shows one holds it or has it run
+/// slower ([PlayClocks]).
+export fn played() -> Timers.Reading {
+  let now = now_ns()
+  var at = unsafe { load_acquire(u64, address(play_clock)) }
+  if at == 0 {
+    at = unsafe { find_play_clock() }
+    unsafe { store_release(u64, address(play_clock), at) }
+  }
+  return Timers.Reading(nanoseconds = if at == 1 then now else unsafe { PlayClocks.read(ptr(at), now) })
+}
+
+unsafe fn find_play_clock() -> u64 {
+  let to = stack([u8; 16])
+  let word = variable(name = address(PlayClocks.variable), to = &to) else { return 1 }
+  let file = Texts.parse_u64(text = word) else { return 1 }
+  let at = sys_mmap(
+    address = null,
+    length = PlayClocks.bytes,
+    // An atomic read of it is a write to the processor.
+    protection = prot_read | prot_write,
+    flags = map_shared,
+    fd = wrap(i32(file)),
+    offset = 0,
+  )
+  return if u64(at) == greatest(u64) then 1 else u64(at)
+}
 
 /// Fills [to] with OS cryptographic random bytes via getrandom. Returns `false` on failure or a short read.
 export fn random(to: &[u8]) -> bool {

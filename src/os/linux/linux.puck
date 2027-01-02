@@ -1180,6 +1180,8 @@ export fn frame_buffer(host: Host, window: &[u8; 65536], to: &[u64; 8]) -> bool 
 // at most on Steam Machine).
 export fn display_timing(host: Host, window: &[u8; 65536], timing: &[u64; 3]) -> bool {
   let w = unsafe { &Block(address(window)) }
+  // The time of a world in an app can be another one than that of the display.
+  if w.ears.is_open { return false }
   let changes = unsafe { atomic_add(u32, address(w.changes), 0) }
   let cycle = unsafe { load_acquire(u64, address(w.cycle)) }
   if cycle == 0 { return false }

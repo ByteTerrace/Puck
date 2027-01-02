@@ -30,11 +30,11 @@ unsafe {
     fn a_queue_first(queue: ptr, event: ptr) -> i32 as "AInputQueue_preDispatchEvent"
     fn a_queue_done(queue: ptr, event: ptr, handled: i32) as "AInputQueue_finishEvent"
     fn a_event_type(event: ptr) -> i32 as "AInputEvent_getType"
-    fn a_event_device(event: ptr) -> i32 as "AInputEvent_getDeviceId"
     fn a_event_source(event: ptr) -> i32 as "AInputEvent_getSource"
     fn a_key_action(event: ptr) -> i32 as "AKeyEvent_getAction"
     fn a_key_code(event: ptr) -> i32 as "AKeyEvent_getKeyCode"
     fn a_key_scan(event: ptr) -> i32 as "AKeyEvent_getScanCode"
+    fn a_event_device(event: ptr) -> i32 as "AInputEvent_getDeviceId"
     fn a_key_meta(event: ptr) -> i32 as "AKeyEvent_getMetaState"
     fn a_motion_action(event: ptr) -> i32 as "AMotionEvent_getAction"
     fn a_motion_count(event: ptr) -> u64 as "AMotionEvent_getPointerCount"
@@ -137,6 +137,7 @@ struct App {
   is_night: bool             // Whether the user has dark colors on.
   touch: Stages.Touch
   key: Stages.Key
+  letter: u32                // What the key wrote, until it is told, or 0.
   // The fingers of an event that are not told yet.
   event: ptr
   nth: u64
@@ -393,12 +394,19 @@ positional unsafe fn heard(app: &App) -> What {
       let is_ours = sort == of_key and not any(for one in volume_keys { one == code })
       if is_ours {
         // A key that stays down comes again and again with the same action.
+        let scan: u32 = wrap(u32(a_key_scan(event = event)))
+        let meta = a_key_meta(event = event)
         app.key = Stages.Key(
           is_down = a_key_action(event = event) == 0,
-          place = wrap(u32(a_key_scan(event = event))),
-          held = held_of(wrap(u32(a_key_meta(event = event)))),
+          // The keyboard of the screen has no keys, so what it writes has no place.
+          place = if scan != 0 then scan else place_of(code),
+          held = held_of(wrap(u32(meta))),
           is_back = code == key_back,
         )
+        let is_command = app.key.held & (.control | .super) != .none
+        if app.key.is_down and not is_command {
+          app.letter = Javas.letter_of(app.activity, a_event_device(event = event), code, meta)
+        }
       }
       a_queue_done(queue = app.queue, event = event, handled = if is_ours then 1 else 0)
       if is_ours { return .key }
@@ -409,6 +417,33 @@ positional unsafe fn heard(app: &App) -> What {
     app.event = null
   }
   return .none
+}
+
+positional struct Places { first: i32 places: [u8] }
+// Where the keys lie by the codes of the system, from the first of each line on (`android/keycodes.h`).
+const places: [Places] = [
+  (7, [11, 2, 3, 4, 5, 6, 7, 8, 9, 10]),
+  (19, [103, 108, 105, 106]),
+  (29, [30, 48, 46, 32, 18, 33, 34, 35, 23, 36, 37, 38, 50, 49, 24, 25, 16, 19, 31, 20, 22, 47, 17, 45, 21, 44]),
+  (55, [51, 52, 56, 100, 42, 54, 15, 57]),
+  (66, [28, 14, 41, 12, 13, 26, 27, 43, 39, 40, 53]),
+  (92, [104, 109]),
+  (111, [1, 111, 29, 97]),
+  (122, [102, 107]),
+  (131, [59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 87, 88])
+]
+
+positional fn place_of(code: i32) -> u32 {
+  for line in places {
+    if code < line.first { continue }
+    if let place = line.places[i64(code) - line.first] { return place }
+  }
+  return 0
+}
+
+example {
+  place_of(29) == 30 and place_of(54) == 44 and place_of(67) == 14 and place_of(66) == 28
+  place_of(0) == 0 and place_of(4) == 0 and place_of(142) == 88
 }
 
 // Takes the next finger of the event into [App.touch]. Returns `false` behind the last one.
@@ -538,6 +573,11 @@ positional unsafe fn own_of(app: &Stages.App) -> ptr { return address(app.own) }
 
 export positional fn next(app: &Stages.App, milliseconds: i32) -> Stages.What {
   let a = unsafe { &App(own_of(&app)) }
+  if a.letter != 0 {
+    app.letter = a.letter
+    a.letter = 0
+    return .letter
+  }
   let what = awaited(&a, milliseconds)
   app.has_window = unsafe { a.window != null }
   app.size = size_of(&a)
@@ -563,6 +603,12 @@ export positional fn next(app: &Stages.App, milliseconds: i32) -> Stages.What {
 export positional fn wake(app: &Stages.App) { unsafe { a_looper_wake(looper = App(own_of(&app)).looper) } }
 export positional fn show_keyboard(app: &Stages.App, is_shown: bool) {
   set_keyboard(unsafe { &App(own_of(&app)) }, is_shown)
+}
+export positional fn copy(app: &Stages.App, text: [u8]) {
+  unsafe { Javas.copy(App(own_of(&app)).activity, text) }
+}
+export positional fn paste(app: &Stages.App, does: fn(text: [u8])) {
+  unsafe { Javas.paste(App(own_of(&app)).activity, (text) { does(text = text) }) }
 }
 export positional fn own_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] {
   return files_of(unsafe { &App(own_of(&app)) })

@@ -1316,6 +1316,8 @@ export fn now_ns() -> u64 {
 
 /// Returns what the monotonic timer shows (for pacing and timeouts, never simulation).
 export fn timer() -> Timers.Reading { return Timers.Reading(nanoseconds = now_ns()) }
+/// Returns what the worlds take for the time.
+export fn played() -> Timers.Reading { return timer() }
 
 unsafe { foreign win64 { fn gen_random(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32 } }
 

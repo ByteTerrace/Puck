@@ -152,6 +152,7 @@ export enum Class: u8 {
   settings = 125
   helps = 126
   sheet_head = 127
+  pace = 128
 }
 
 // From here on the sources stand beside the world. On a narrower screen one area has the room, and a switch chooses it.
@@ -597,6 +598,18 @@ export const styles: [Styles.Style; Class] = [
   settings = tool(.settings),
   helps = tool(.help),
   sheet_head = Styles.Style(flow = .row, spread = .between, align = .center, gap = .rem(0.75), is_rigid = true),
+  pace = Styles.Style(
+    is_rigid = true,
+    height = .rem(2.5),
+    padding = Styles.sides(.px(0), .rem(0.5)),
+    size = small,
+    weight = .medium,
+    color = .quiet,
+    round = SiteLooks.round,
+    hover = Styles.Look(color = .text, background = .raised),
+    chosen = Styles.Look(color = .text, background = .raised),
+    wide = Styles.Change(from = wide, height = .rem(2)),
+  ),
 ]
 
 // The edge of a menu, and the lines in it.
@@ -794,9 +807,21 @@ export enum Area: u8 { code = 0 game = 1 talk = 2 files = 3 }
 export enum Kept: u8 { saved = 0 saving = 1 lost = 2 }
 
 /// What hangs open at a button of the page, where the page has its own menus ([hear_own_menus]).
-export enum Menu: u8 { nothing = 0 worlds = 1 files = 2 file = 3 export = 4 settings = 5 help = 6 }
+export enum Menu: u8 { nothing = 0 worlds = 1 files = 2 file = 3 export = 4 settings = 5 help = 6 speed = 7 }
 /// What the menus do that no other part does.
 export enum Act: u8 { rename_world = 0 rename_file = 1 delete_file = 2 find_file = 3 copy_path = 4 commands = 5 }
+/// How fast a world can play, in hundredths of its speed.
+export struct Pace { name: [u8] hundredths: u32 }
+export const paces: [Pace] = [
+  Pace(name = "0.25\u{D7}", hundredths = 25),
+  Pace(name = "0.5\u{D7}", hundredths = 50),
+  Pace(name = "1\u{D7}", hundredths = 100),
+  Pace(name = "1.5\u{D7}", hundredths = 150),
+  Pace(name = "2\u{D7}", hundredths = 200),
+  Pace(name = "4\u{D7}", hundredths = 400)
+]
+/// The place of the speed that a world has by itself.
+export const normal_pace: u32 = 2
 /// What somebody can set.
 export enum Setting: u8 { expands = 0 maps = 1 waits = 2 }
 
@@ -858,6 +883,7 @@ export struct Model {
   menu_row: u32 = 0                    /// The file whose menu that is, by its line.
   find: Parts.Written(64)              /// Which worlds the menu shows.
   sets: [bool; Setting]                      /// By [Setting].
+  pace: u32 = normal_pace                    /// How fast the world plays, by its place in [paces].
 }
 
 export enum Event {
@@ -869,7 +895,7 @@ export enum Event {
   ask(Dialog) name send close close_sheet
   choose_target(ExportTarget) game_out cancel_export save_export back_export sources_out link_out github_out
   undo dismiss play
-  menu(Menu) find act(Act) set(Setting)
+  menu(Menu) find act(Act) set(Setting) pace(u32)
 }
 
 // ---- What the page tells
@@ -1390,6 +1416,7 @@ export fn update(model: &Model, event: Event, value: [u8]) {
       model.find.set("")
     }
     find { model.find.set(value) }
+    pace(n) { model.pace = min(n, length(paces) - 1) }
     set(what) { model.sets[what] = not model.sets[what] }
     act(what) {
       match what {
@@ -1637,6 +1664,8 @@ export enum Saying {
   goes
   /// Somebody changed what is set ([Model.sets]).
   sets
+  /// Has the world play at `line` hundredths of its speed.
+  paces
   /// Opens the choice of files of the editor, or that of its commands.
   finds commands
   /// Puts `text` where a later paste finds it.
@@ -1678,6 +1707,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     switch_file { if not model.has_menus { say(said = Said(what = .menu, file = file, text = "files")) } }
     menu, find { }
     set { say(said = Said(what = .sets)) }
+    pace { say(said = Said(what = .paces, line = paces[model.pace % length(paces)].hundredths)) }
     act(what) {
       match what {
         rename_world, rename_file, delete_file { }
@@ -2193,7 +2223,7 @@ positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
     Parts.Press(tip = hold_tip),
   )
   ui.press_button(.restart, "Restart", .again, Parts.Press(label = "Restart", tip = "Restart and discard this run"))
-  ui.place(.build, "speed")
+  if model.has_menus { pace_of(&ui, model) } else { ui.place(.build, "speed") }
   if model.is_held { ui.press_button(.step, "Step", .step, Parts.Press(label = "Step", tip = "Step one tick")) }
   if model.panel.has_data {
     ui.press_button(
@@ -2221,6 +2251,19 @@ positional fn play_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
   rate.write(" fps")
   ui.text(.frames, if not is_live or rate.used < 5 then "" else rate.shortened())
   ui.press_button(.fullscreen, "Full screen", .fill, Parts.Press(label = "Full screen", tip = "Full screen"))
+}
+
+positional fn pace_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) {
+  let own = model.pace % length(paces)
+  let shows = model.menu == .speed
+  let how = Parts.Press(is_chosen = shows, label = "Speed", tip = "How fast the world plays")
+  ui.press_button(.pace, paces[own].name, .menu(.speed), how)
+  if not shows { return }
+  ui.menu(.menu, "Speed", .menu(.nothing), () {
+    for n in 0..length(paces) {
+      ui.button(if n == own then Class.menu_current else .menu_row, paces[n].name, .pace(u32(n)))
+    }
+  })
 }
 
 // The number in `cells: 60 frames a second`.

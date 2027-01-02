@@ -16,7 +16,10 @@ unsafe {
     fn j_new(environment: ptr, class: ptr, method: ptr, values: ptr) -> ptr
     fn j_call(environment: ptr, object: ptr, method: ptr, values: ptr) -> ptr
     fn j_do(environment: ptr, object: ptr, method: ptr, values: ptr)
+    fn j_number(environment: ptr, object: ptr, method: ptr, values: ptr) -> i32
     fn j_text(environment: ptr, text: ptr) -> ptr
+    fn j_bytes(environment: ptr, text: ptr, is_copy: ptr) -> ptr
+    fn j_end_bytes(environment: ptr, text: ptr, bytes: ptr)
     fn j_frame(environment: ptr, room: i32) -> i32
     fn j_end_frame(environment: ptr, result: ptr) -> ptr
     fn j_wrong(environment: ptr) -> u8
@@ -31,10 +34,14 @@ const end_frame_at = 20
 const new_at = 30
 const class_of_at = 31
 const method_at = 33
+const call_at = 36
+const number_at = 51
 const do_at = 63
 const static_method_at = 113
 const static_call_at = 116
 const new_text_at = 167
+const bytes_at = 169
+const end_bytes_at = 170
 const wrong_at = 228
 
 positional unsafe fn function(table: ptr, nth: u64) -> ptr { return load(ptr, load(ptr, table) + 8 * nth) }
@@ -46,22 +53,167 @@ positional unsafe fn threw(java: ptr) -> bool {
   return true
 }
 
+// Calls [does] with the environment of Java for this thread and the object of the [activity]. Returns `false` if there is
+// none, as in a program without Java.
+positional unsafe fn with_java(activity: ptr, does: fn(java: ptr, object: ptr)) -> bool {
+  let machine = load(ptr, activity + machine_at)
+  if machine == null { return false }
+  let place = stack([ptr; 1])
+  if j_attach(at = function(machine, attach_at), machine = machine, to = address(place), arguments = null) != 0 {
+    return false
+  }
+  let java = place[0]
+  if j_frame(at = function(java, frame_at), environment = java, room = 16) != 0 { return not threw(java) and false }
+  does(java = java, object = load(ptr, activity + object_at))
+  let _ = threw(java)
+  let _ = j_end_frame(at = function(java, end_frame_at), environment = java, result = null)
+  return true
+}
+
+// The method [name] of [object], or `null`.
+positional unsafe fn method_of(java: ptr, object: ptr, name: [u8], form: [u8]) -> ptr {
+  let class = j_class_of(at = function(java, class_of_at), environment = java, object = object)
+  let found = j_method(
+    at = function(java, method_at),
+    environment = java,
+    class = class,
+    name = address(name),
+    form = address(form),
+  )
+  return if threw(java) then null else found
+}
+
+// Calls the method [name] of [object], which gives an object, or `null`.
+positional unsafe fn object_by(java: ptr, object: ptr, name: [u8], form: [u8], values: ptr) -> ptr {
+  if object == null { return null }
+  let method = method_of(java, object, name, form)
+  if method == null { return null }
+  let got = j_call(at = function(java, call_at), environment = java, object = object, method = method, values = values)
+  return if threw(java) then null else got
+}
+
+// Calls the method [name] of the class [class], which gives an object, or `null`.
+positional unsafe fn object_of_class(java: ptr, class: [u8], name: [u8], form: [u8], values: ptr) -> ptr {
+  let own = j_class(at = function(java, class_at), environment = java, name = address(class))
+  if threw(java) or own == null { return null }
+  let method = j_method(
+    at = function(java, static_method_at),
+    environment = java,
+    class = own,
+    name = address(name),
+    form = address(form),
+  )
+  if threw(java) or method == null { return null }
+  let got = j_call(
+    at = function(java, static_call_at),
+    environment = java,
+    object = own,
+    method = method,
+    values = values,
+  )
+  return if threw(java) then null else got
+}
+
+/// The character that the key with the code [code] of the keyboard [device] writes while the keys of [held] are down,
+/// both as the system numbers them, or 0 for none.
+export positional unsafe fn letter_of(activity: ptr, device: i32, code: i32, held: i32) -> u32 {
+  let letter = stack([0u32])
+  let _ = with_java(activity, (java, object) {
+    // `KeyCharacterMap.load(device).get(code, held)`
+    let values = stack([u64(0), 0])
+    values[0] = wrap(u32(device))
+    let map = object_of_class(
+      java,
+      "android/view/KeyCharacterMap\0",
+      "load\0",
+      "(I)Landroid/view/KeyCharacterMap;\0",
+      address(values),
+    )
+    if map != null {
+      let get = method_of(java, map, "get\0", "(II)I\0")
+      if get != null {
+        values[0] = wrap(u32(code))
+        values[1] = wrap(u32(held))
+        let n = j_number(
+          at = function(java, number_at),
+          environment = java,
+          object = map,
+          method = get,
+          values = address(values),
+        )
+        // One with the highest bit is an accent that waits for its letter.
+        if not threw(java) and n > 0 { letter[0] = u32(n) }
+      }
+    }
+  })
+  return letter[0]
+}
+
+// `activity.getSystemService("clipboard")`.
+positional unsafe fn clipboard(java: ptr, activity: ptr) -> ptr {
+  let name = stack([j_text(at = function(java, new_text_at), environment = java, text = "clipboard\0")])
+  return object_by(java, activity, "getSystemService\0", "(Ljava/lang/String;)Ljava/lang/Object;\0", address(name))
+}
+
+/// Puts [text], which ends with a NUL, where every app can paste it from.
+export positional unsafe fn copy(activity: ptr, text: [u8]) {
+  let _ = with_java(activity, (java, object) {
+    let board = clipboard(java, object)
+    let values = stack([ptr; 2])
+    values[0] = j_text(at = function(java, new_text_at), environment = java, text = "Puck\0")
+    values[1] = j_text(at = function(java, new_text_at), environment = java, text = address(text))
+    let clip = object_of_class(
+      java,
+      "android/content/ClipData\0",
+      "newPlainText\0",
+      "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;\0",
+      address(values),
+    )
+    if board != null and clip != null {
+      let set = method_of(java, board, "setPrimaryClip\0", "(Landroid/content/ClipData;)V\0")
+      values[0] = clip
+      if set != null {
+        j_do(at = function(java, do_at), environment = java, object = board, method = set, values = address(values))
+      }
+    }
+  })
+}
+
+/// Gives the text that is there to paste to [does].
+export positional unsafe fn paste(activity: ptr, does: fn(text: [u8])) {
+  let _ = with_java(activity, (java, object) {
+    let none_of = stack([u64(0), 0])
+    let board = clipboard(java, object)
+    let clip = object_by(java, board, "getPrimaryClip\0", "()Landroid/content/ClipData;\0", address(none_of))
+    let item = object_by(java, clip, "getItemAt\0", "(I)Landroid/content/ClipData$Item;\0", address(none_of))
+    let given = stack([object])
+    let words = object_by(
+      java,
+      item,
+      "coerceToText\0",
+      "(Landroid/content/Context;)Ljava/lang/CharSequence;\0",
+      address(given),
+    )
+    let text = object_by(java, words, "toString\0", "()Ljava/lang/String;\0", address(none_of))
+    if text != null {
+      let bytes = j_bytes(at = function(java, bytes_at), environment = java, text = text, is_copy = null)
+      if bytes != null {
+        var count: u64 = 0
+        while count < longest_paste and load(u8, bytes + count) != 0 bound longest_paste { count += 1 }
+        does(text = view_from_pointer([u8], bytes, count))
+        j_end_bytes(at = function(java, end_bytes_at), environment = java, text = text, bytes = bytes)
+      }
+    }
+  })
+}
+const longest_paste: u64 = 1 << 18
+
 /// Has another app open the web address [link], which ends in a NUL: the browser of the user, or whoever is there for
 /// it. Returns `false` if nobody is.
 export positional unsafe fn open_link(activity: ptr, link: [u8]) -> bool {
-  unsafe {
-    let machine = load(ptr, activity + machine_at)
-    let place = stack([ptr; 1])
-    if j_attach(at = function(machine, attach_at), machine = machine, to = address(place), arguments = null) != 0 {
-      return false
-    }
-    let java = place[0]
-    if j_frame(at = function(java, frame_at), environment = java, room = 16) != 0 { return not threw(java) and false }
-    let is_open = opened(java, load(ptr, activity + object_at), link)
-    let _ = threw(java)
-    let _ = j_end_frame(at = function(java, end_frame_at), environment = java, result = null)
-    return is_open
-  }
+  let is_open = stack([false])
+  let _ = with_java(activity, (java, object) { is_open[0] = opened(java, object, link) })
+  return is_open[0]
 }
 
 // `activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link)))`.

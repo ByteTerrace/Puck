@@ -101,7 +101,7 @@ positional fn unread_variables_words(room: &Supplies.Supply, names: [u8]) -> [u8
   return room.joined([
     "puckc: nothing reads ", names,
     ", which the environment has. Of the names that begin with `PUCK_` these are read: `PUCK_LIVE_*`, ",
-    "`PUCK_HOME`, `PUCK_PANE`, `PUCK_PARENT`, `PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH`. Unset what is not one of these. What a command is told it ",
+    "`PUCK_HOME`, `PUCK_PANE`, `PUCK_PARENT`, `PUCK_CLOCK`, `PUCK_ALLOW_MAIN_PUSH` and `PUCK_ALLOW_FORCE_PUSH`. Unset what is not one of these. What a command is told it ",
     "is told by its options, which `puckc help` lists\n"
   ])
 }
@@ -113,7 +113,7 @@ example {
   room.open(&arena.source)
   unread_variables_words(&room, "`PUCK_NO_SUCH`") == room.joined([
         "puckc: nothing reads `PUCK_NO_SUCH`, which the environment has. Of the names that begin with `PUCK_` these ",
-        "are read: `PUCK_LIVE_*`, `PUCK_HOME`, `PUCK_PANE`, `PUCK_PARENT`, `PUCK_ALLOW_MAIN_PUSH` and ",
+        "are read: `PUCK_LIVE_*`, `PUCK_HOME`, `PUCK_PANE`, `PUCK_PARENT`, `PUCK_CLOCK`, `PUCK_ALLOW_MAIN_PUSH` and ",
         "`PUCK_ALLOW_FORCE_PUSH`. Unset what is ",
         "not one of these. What a command is told it is told by its options, which `puckc help` lists\n",
       ])

@@ -1,0 +1,62 @@
+/// The time of a world that somebody holds, steps or has run slower. The app that shows a world shares a page of memory
+/// with its host, and the host gives the node this time in place of the one of the system. Nothing in the world has to
+/// know: no time passes for it while it is held, as for a world in a page of the web.
+module PlayClocks
+
+/// The variable of the environment with the number of the file that the page of memory is.
+export const variable: [u8] = "PUCK_CLOCK\0"
+/// How many bytes that file has.
+export const bytes: u64 = 4096
+
+/// A rate of 1, by which a world plays as it is.
+export const whole: u64 = 1 << 16
+
+/// At the time [from] of the system it was [at] for the world, and since then that goes on by [rate]. Whoever writes
+/// counts [turn] up before and after, so that nobody reads a half of it. With 0 there nobody has written yet.
+export struct Clock { turn: u32 = 0 rest: u32 = 0 rate: u64 = 0 from: u64 = 0 at: u64 = 0 }
+
+/// What the world takes for the time when it is [now].
+export positional unsafe fn read(c: ptr, now: u64) -> u64 {
+  if c == null { return now }
+  for _ in 0..1000000u32 {
+    let turn = load_acquire(u32, c)
+    if turn == 0 { return now }
+    if turn & 1 != 0 { continue }
+    let own = Clock(c)
+    if atomic_add(u32, c, 0) == turn { return passed(own, now) }
+  }
+  return now
+}
+
+positional fn passed(c: Clock, now: u64) -> u64 {
+  let since = sat(now - c.from)
+  return sat(c.at + sat(sat((since >> 16) * c.rate) + (((since & 65535) * min(c.rate, 1 << 32)) >> 16)))
+}
+
+/// Has the world go on at [rate] from [now] on, which is 0 to hold it, and has it be [more] nanoseconds later at once.
+export positional unsafe fn write(c: ptr, now: u64, rate: u64, more: u64) {
+  if c == null { return }
+  let at = sat(read(c, now) + more)
+  let own = &Clock(c)
+  let _ = atomic_add(u32, c, 1)
+  own.rate = rate
+  own.from = now
+  own.at = at
+  let _ = atomic_add(u32, c, 1)
+}
+
+example {
+  let c = stack(Clock())
+  let p = unsafe { address(c) }
+  unsafe {
+    read(p, 500) == 500 and read(null, 7) == 7
+    write(p, 1000, 0, 0)
+    read(p, 1000) == 1000 and read(p, 90000000) == 1000
+    write(p, 90000000, 0, 16)
+    read(p, 99000000) == 1016
+    write(p, 100000000, whole / 2, 0)
+    read(p, 100200000) == 101016
+    write(p, 100200000, whole, 0)
+    read(p, 100200009) == 101025
+  }
+}
