@@ -9,7 +9,7 @@
 ///     let row = machine.code(&body, type) else { return none }
 ///     if not machine.readies() { return none }
 ///     machine.hands(type, bytes)               // an argument as it lies in memory
-///     if machine.runs(row) { machine.reads(type, &bytes) }
+///     if machine.runs(row, 1) { machine.reads(type, &bytes) }
 ///
 /// What a function takes and gives goes as it lies in memory. So nobody else has to know of which pieces a value is in
 /// the code ([Versions.handed_pieces]). The interpreter holds every claim in the code, so a run that goes against one
@@ -118,13 +118,14 @@ positional fn pieces(m: &Machine, type: u32) -> [Lowered.Piece] {
   return m.made.handed_pieces(type)
 }
 
-/// Runs the function in the row [row] with what it was handed, and returns whether it came to its end.
-export positional fn runs(m: &Machine, row: u32) -> bool {
+/// Runs the function in the row [row] with what it was handed, for at most the steps of [values] values, and returns
+/// whether it came to its end.
+export positional fn runs(m: &Machine, row: u32, values: u32) -> bool {
   let to = m.run.arguments(m.handed.count, &m.arena.source) else { return false }
   for k in 0..min(length(to), m.handed.count) { to[k] = m.handed.get(k) else 0 }
   m.has_run = true
   m.halt = Halt()
-  m.run.left = Interpreter.patience
+  m.run.left = sat(Interpreter.patience * max(values, 1))
   var stop = m.run.enter(row, &m.arena.source)
   if stop == .none { stop = m.run.go(&m.arena.source) }
   // A run that broke off leaves calls open.

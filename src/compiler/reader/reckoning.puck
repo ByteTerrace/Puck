@@ -24,6 +24,7 @@ import SeatLayouts
 import Settling
 import Spans
 import Subjects
+import Turnings
 import Types
 import Typing
 import Writing
@@ -466,6 +467,130 @@ positional fn fresh(c: &Writing.Writer) {
   }
 }
 
+/// Whether a value of [type] is numbers alone, and leads to nothing in memory. The view that the block of a constant
+/// array gives stands for its elements, whose number it says.
+export positional fn has_numbers(c: &Writing.Writer, type: u32) -> bool {
+  if type == 0 or not c.s.is_known(type) or c.s.row(type).traits & .open != .none { return false }
+  var of = type
+  if c.s.row(of).is.form == .view {
+    if c.s.row(of).is.marks & .sized == .none { return false }
+    of = c.s.row(of).is.of
+  }
+  while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
+  return all(for one in c.draft.atoms_of(of) { is_number(c.s.row(one).is.form) })
+}
+
+positional fn is_number(form: Types.Form) -> bool {
+  return form == .plain or form == .choice or form == .tag or form == .entry
+}
+
+// The steps of how many values all turns may take together. More could be one turn that never ends, which is found by
+// reading it alone, and that costs the steps of one value.
+const most_shared: u32 = 16
+
+// Whether the elements of the type [of] that a loop gives for its turns [over] can be what one code gives ([gathered]).
+positional fn can_gather(c: &Writing.Writer, over: Bodies.ListedRange, of: u32) -> bool {
+  let is = c.s.row(of).is
+  if not c.s.gathers or over.count < 2 or is.form == .array or is.form == .view { return false }
+  if c.s.row(of).traits & (.in_place | .entries) != .none or not has_numbers(&c, of) { return false }
+  if u64(over.count) * Constants.atoms_in(&c, of) > Types.most_atoms { return false }
+  // The place of an element is the counter less its first number. Far from 0 nobody proves that to be a place.
+  let _ = i32(over.first.near()) else { return false }
+  return true
+}
+
+// Puts the numbers of the elements behind [to] that the loop [node] with the [parts] gives for its turns [over], each
+// of the type [of] and as [last] says it, as what one code gives: the loop itself, which fills an array. So that is
+// read, made and proved once, however many turns there are. The counter is no constant in it, so it can be refused what
+// each turn by itself is allowed. Whoever let the loops be gathered ([Subjects.Subject.gathers]) has the constant read
+// again without that where anything was told.
+positional fn gathered(
+  c: &Writing.Writer,
+  node: u32,
+  parts: Turnings.Each,
+  last: u32,
+  over: Bodies.ListedRange,
+  of: u32,
+  to: &Lists.List(Edges.End),
+) -> bool {
+  c.s.has_gathered = true
+  fresh(&c)
+  let from = c.draft.steps.count
+  c.draft.rests()
+  let whole = c.s.typed(Types.Type(form = .array, of = of, count = over.count))
+  let room = c.draft.work(Core.Step(op = .stack, type = c.draft.place_type(whole, true)), [])
+  return fills(&c, node, parts, last, over, of, room) and asks_all(&c, node, room, whole, from, &to)
+}
+
+// Puts the numbers of the array of the type [whole] at [room] behind [to], which the steps from [from] on fill, as the
+// view that the code gives.
+positional fn asks_all(
+  c: &Writing.Writer,
+  node: u32,
+  room: u32,
+  whole: u32,
+  from: u32,
+  to: &Lists.List(Edges.End),
+) -> bool {
+  let is = c.s.row(whole).is
+  let shown = c.s.typed(Types.Type(form = .view, marks = .sized, of = is.of, count = is.count))
+  let made = Settling.stored(&c, Operators.value(&c, Settling.whole_view(&c, room, whole, false), shown), shown, node)
+  if made == nowhere { return false }
+  let asked = c.s.wanted.count
+  let is_right = run_or_ask(&c, made, from, node, &to)
+  if let own = &c.s.wanted.used()[asked] { own.values = min(is.count, most_shared) }
+  return is_right
+}
+
+// Writes the loop of [gathered], which puts the element of each turn into the array at [room].
+positional fn fills(
+  c: &Writing.Writer,
+  node: u32,
+  parts: Turnings.Each,
+  last: u32,
+  over: Bodies.ListedRange,
+  of: u32,
+  room: u32,
+) -> bool {
+  let d = &c.draft
+  let names = d.locals.count
+  let first = d.number_in(over.type, over.first, 0)
+  let end = d.number_in(over.type, over.first.more(if parts.is_inclusive then over.count - 1 else over.count), 0)
+  let goes = Turnings.Range(from = first, until = end, type = over.type, is_right = true)
+  let turns = stack(Turnings.For)
+  let changed = Turnings.assigned(&c, node)
+  Turnings.each_opens(&c, goes, parts, node, Turnings.Limit(), Turnings.Past(), changed, &turns)
+  let value = turn_of(&c, last, of)
+  if value != nowhere {
+    let nth = d.subtract(turns.i, first, over.type)
+    let at = d.pure(Core.Step(op = .element, type = d.place_type(of, true)), stack([room, nth]))
+    let _ = d.put(Core.Step(op = .store, flags = .made, type = of), stack([at, value]))
+  }
+  Turnings.each_ends(&c, &turns)
+  d.end_names(names)
+  d.forget_names(names)
+  return value != nowhere
+}
+
+// The element of the type [of] that [node] gives for a turn, or [nowhere]: an expression, or a block that gives it at
+// its end or by a `return`.
+positional fn turn_of(c: &Writing.Writer, node: u32, of: u32) -> u32 {
+  c.gives = of
+  c.is_expression = c.s.kind(node) != .Block
+  if c.is_expression { return placed(&c, node, of) }
+  let d = &c.draft
+  let at = d.begin_way(Core.Step(op = .attempt, flags = .made, node = node), [])
+  let _ = d.enter(at)
+  c.returns_to = at
+  let last = Bodies.block_value(&c, node, of)
+  c.returns_to = nowhere
+  d.leave(at, stack([last]))
+  d.end()
+  let gives = d.close(at, stack([of]))
+  if last == nowhere { return nowhere }
+  return d.operands.get(gives.at) else nowhere
+}
+
 // A loop in a list can supply no elements. Only a mistake gives `none`.
 positional fn turned(
   c: &Writing.Writer,
@@ -478,6 +603,9 @@ positional fn turned(
   let d = &c.draft
   let body = parts.body
   let last = if c.s.count(body) == 1 and c.s.kind(c.s.first(body)) == .Value then c.s.first(c.s.first(body)) else body
+  if can_gather(&c, over, of) {
+    return if gathered(&c, node, parts, last, over, of, &to) then over.count else none
+  }
   for i in 0..over.count {
     let names = d.locals.count
     let counter = d.number_in(over.type, over.first.more(i), 0)

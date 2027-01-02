@@ -430,8 +430,24 @@ positional fn ordered(
   let mark = work.mark()
   for item in items {
     if not Crews.goes_on(crew) { return false }
+    let told = c.s.book.mark()
+    let calls = c.s.constant_calls.count
+    let before = c.s.m.constants.get(item.at) else Modules.Constant()
+    c.s.gathers = item.sort == .constant
+    c.s.has_gathered = false
     worked_out(&c, &machine, item)
     Establishing.constants(&proving, &c)
+    // One reading for all turns of a loop knows less than one for each. What it tells may be wrong of every turn, or
+    // right of one alone, so the constant is read turn by turn then, and only what that tells is told.
+    if c.s.has_gathered and c.s.book.mistakes.count != told.mistakes {
+      c.s.book.cut(told)
+      c.s.constant_calls.truncate(calls)
+      c.s.gathers = false
+      let _ = c.s.m.constants.set(index = item.at, item = before)
+      worked_out(&c, &machine, item)
+      Establishing.constants(&proving, &c)
+    }
+    c.s.gathers = false
     // This stands behind the proofs: they read the rows of [Modules.Asked.refused], whose texts can lie in [work].
     Spreading.renew(&c)
     work.reset(mark)

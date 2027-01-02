@@ -4,7 +4,8 @@
 ///     const thirds: [u64; 6] = [for k in 0..6 { var mask: u64 = 0 for i in 0..64 { .. } mask }]
 ///
 /// The reader writes such code as any other and asks for it to be run ([Reckoning.run_or_ask]). One run for each number
-/// that takes one, each of a function of its own, and all of an item are made before the first one runs.
+/// that takes one and for all that a loop in a list gives, each of a function of its own, and all of an item are made
+/// before the first one runs.
 module Evaluating
 import Constants
 import Core
@@ -40,7 +41,7 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
   for k in 0..length(rows) {
     let one = c.s.wanted.used()[k] else { break }
     let body = stack(Core.Body)
-    if m.is_open and has_numbers(&c, one.type) and c.s.m.core.show(one.code, &body) {
+    if m.is_open and Reckoning.has_numbers(&c, one.type) and c.s.m.core.show(one.code, &body) {
       let row = m.code(&body, one.type) else { continue }
       rows[k] = sat(row + 1)
     }
@@ -50,7 +51,10 @@ export positional fn answer(m: &Machines.Machine, c: &Writing.Writer) -> bool {
     let one = c.s.wanted.used()[k] else { break }
     let first = c.s.answered.count
     let row = rows[k] else 0
-    let is_there = row != 0 and m.readies() and m.runs(row - 1) and gives(&m, &c, row - 1, one.type, &c.s.answered)
+    let is_there = row != 0
+        and m.readies()
+        and m.runs(row - 1, one.values)
+        and gives(&m, &c, row - 1, one.type, &c.s.answered)
     if not is_there { c.s.answered.truncate(first) }
     var said = Refusal()
     if not is_there and row != 0 { said = refusal(&m, &c, one.node) }
@@ -183,23 +187,6 @@ positional fn gives(m: &Machines.Machine, c: &Writing.Writer, row: u32, type: u3
   if not m.reads(type, &bytes) { return false }
   finds(&c, type, 0, bytes, &to) else { return false }
   return true
-}
-
-// Whether a value of [type] is numbers alone, and leads to nothing in memory. The view that the block of a constant
-// array gives stands for its elements, whose number it says.
-positional fn has_numbers(c: &Writing.Writer, type: u32) -> bool {
-  if type == 0 or not c.s.is_known(type) or c.s.row(type).traits & .open != .none { return false }
-  var of = type
-  if c.s.row(of).is.form == .view {
-    if c.s.row(of).is.marks & .sized == .none { return false }
-    of = c.s.row(of).is.of
-  }
-  while c.s.row(of).is.form == .array bound Desks.most_nested { of = c.s.row(of).is.of }
-  return all(for one in c.draft.atoms_of(of) { is_number(c.s.row(one).is.form) })
-}
-
-positional fn is_number(form: Types.Form) -> bool {
-  return form == .plain or form == .choice or form == .tag or form == .entry
 }
 
 // ---- Values in memory

@@ -31,8 +31,9 @@ export struct Worked {
   node: u32 = nowhere type: u32 = 0 is_there: bool = false number: Exacts.Number = Exacts.Number()
 }
 
-/// A number that takes code to work out: the code, the type of what it gives, and the node that gives it.
-export struct Wanted { code: Core.Code type: u32 = 0 node: u32 = nowhere }
+/// A number that takes code to work out: the code, the type of what it gives, the node that gives it, and the steps of
+/// how many values it may take (`Interpreter.patience`).
+export struct Wanted { code: Core.Code type: u32 = 0 node: u32 = nowhere values: u32 = 1 }
 
 /// What came of one that ran: its numbers in [Subject.answered], or nothing, and whether a mistake that was told is the
 /// reason, or a check of its own that did not hold. [why] says how the run ended, and [check] is the node of that
@@ -85,6 +86,9 @@ export struct Subject {
   refused: Lists.List(Modules.Doubt)  /// And of what a check did not hold when it ran.
   lacks: bool                    /// Whether there was one of these.
   told: u32
+  /// Whether a loop in the list of a constant may be read once for all its turns, and whether one was.
+  gathers: bool
+  has_gathered: bool
   /// Whether what the code of a constant asks is proved. Who only calls the module needs no more than its heads.
   proves: bool
   derived: [Derived]             /// The functions for types that the reading before this one asked for, and that stand
