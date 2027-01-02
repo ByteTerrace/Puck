@@ -166,8 +166,8 @@ positional fn makes(w: &Work) -> bool {
 // ---- What can be made by itself
 
 // Makes the parts that somebody asked for. An edit of this program comes first: then the edited one does the rest. And what
-// the edited compiler makes comes from that one, where it runs: then no part can be left as it is, for it can put anything
-// otherwise.
+// the edited compiler makes comes from that one, where it runs. Either can put anything otherwise, so after them no part is
+// left as it is.
 positional fn parts(w: &Work) -> bool {
   if not w.is_anew and w.changed.count > 0 and is_changed(&w, maker_sources) { return anew(&w) }
   if w.only_compiler {
@@ -177,6 +177,7 @@ positional fn parts(w: &Work) -> bool {
       w.changed.clear()
     }
   }
+  if w.is_anew { w.changed.clear() }
   return not w.only_workshop or workshop(&w)
 }
 
