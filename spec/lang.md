@@ -1817,13 +1817,13 @@ with its backing integer. It supports `| & ^ ~` within the type.
   `&[T; N]`, also where `x` is only read: [a parameter `[T; N]` or `&[T; N]`, an array that `stack` made, an array
   member, an array in an array and a constant](../cases/stack-copies-an-array.puck), also where `N` is
   [a number that the function leaves open](../cases/stack-copies-for-every-length.puck). The length is known where the
-  type of `x` says it, where `x` is all of an array that `stack` made, and where it is a number in the code, as that of
-  a text and of `x[1..3]`. A view of any other length is [refused](../cases/refused/near-stack-copies.puck) (`T011`),
-  since room for a view would hold its address and its length, and the elements would stay those of `x`. Make room for
-  the most that it shows and copy into it: `let room = stack([u32; 16])`, then
-  `Views.copy_items(to = &room, from = x) else { return }`. A view that may be `none` is taken out first, with `else`
-  or `if let` (`T011`). A view that is a member of a copied struct, or an element of a copied array or of a list, is
-  copied as the view that it is, and
+  type of `x` says it, where `x` shows all of an array, as what `stack` gives does, and where it is a number in the
+  code, as that of a text and of `x[1..3]`. A view of any other length is
+  [refused](../cases/refused/near-stack-copies.puck) (`T011`), since room for a view would hold its address and its
+  length, and the elements would stay those of `x`. Make room for the most that it shows and copy into it:
+  `let room = stack([u32; 16])`, then `Views.copy_items(to = &room, from = x) else { return }`. A view that may be
+  `none` is taken out first, with `else` or `if let` (`T011`). A view that is a member of a copied struct, or an element
+  of a copied array or of a list, is copied as the view that it is, and
   [shows the same elements as before](../cases/a-stack-copy-stands-apart.puck). Elements that hold a writable view are
   not copied from an `x` that is only read (`N011`), and none that hold a population (`T048`), a question or a function.
   A constant table by an enum forms no view, and so no copy.

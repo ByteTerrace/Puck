@@ -1204,8 +1204,8 @@ positional fn refused_function(c: &Writing.Writer, node: u32) -> Writing.Found {
 }
 
 // The type of the array that has room for just the elements which the view [view] shows, or 0 where neither its type
-// nor the code says how many those are. The code says it of a view whose length is a number, and of one that shows all
-// of an array in the frame, also where the length of that is a number left open.
+// nor the code says how many those are. The code says it of a view whose length is a number, and of one that shows an
+// array from its first element to its last, also where the length of that is a number left open.
 positional fn array_shown(c: &Writing.Writer, view: u32) -> u32 {
   let d = &c.draft
   let is = c.s.row(d.type_of(view)).is
