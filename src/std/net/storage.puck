@@ -285,26 +285,26 @@ const most_notes = 1 << 20
 
 // An upload or a download that several threads work on. Each takes the next number until there is none.
 struct Work {
-  base: ptr
-  box: Box
+  base: ptr = unsafe { null }
+  box: Box = Box()
   name: [u8]
-  how: How
-  upload: [u8]
-  bytes: [u8]                   // What goes up, if it is no file.
-  file: u64                     // What goes up, or where it comes down to.
+  how: How = How()
+  upload: [u8] = ""
+  bytes: [u8] = ""              // What goes up, if it is no file.
+  file: u64 = 0                 // What goes up, or where it comes down to.
   size: u64
-  part_bytes: u64
-  count: u32
-  is_done: &[u8]                // One for each part that is there, `1`, else `0`.
+  part_bytes: u64 = 0
+  count: u32 = 0
+  is_done: &[u8] = []           // One for each part that is there, `1`, else `0`.
   sums: &[u8] = []              // Of a download to a file the digest of each of these parts, and zeros for the others.
-  notes: [u8]                   // The file that says so for a later start, if this is a download to a file.
-  head: [u8]                    // What stands before that in it.
-  goes_up: bool
-  until: Timers.Reading?        // That of the job that waits.
-  next: u32
-  failed: u32
-  running: u32
-  first: ptr                    // The job that waits, whose reason is that of the first that failed.
+  notes: [u8] = ""              // The file that says so for a later start, if this is a download to a file.
+  head: [u8] = ""               // What stands before that in it.
+  goes_up: bool = false
+  until: Timers.Reading? = none     // That of the job that waits.
+  next: u32 = 0
+  failed: u32 = 0
+  running: u32 = 0
+  first: ptr = unsafe { null }      // The job that waits, whose reason is that of the first that failed.
 }
 
 // The bytes of a part, of which none has fewer but the last. A thing of no more goes up in one request. It lies in
@@ -370,12 +370,8 @@ positional fn up(w: &Work, j: &Jobs.Job, number: u32) -> bool {
   if w.file != 0 {
     let part: &[u8] = j.room.zeros(count)
     if length(part) != count { return j.short() }
-    var done: u64 = 0
-    while done < count bound greatest(u32) {
-      let rest = &part[done..] else { return false }
-      let got = Surroundings.read_file(file = w.file, place = sat(from + done), to = &rest) else 0
-      if got == 0 { return j.fail(.wrong, ["the file got shorter while it was read"]) }
-      done = sat(done + got)
+    if Surroundings.read_fully(file = w.file, place = from, to = part) != count {
+      return j.fail(.wrong, ["the file got shorter while it was read"])
     }
     call.bytes = part
   } else {
@@ -466,29 +462,7 @@ positional fn send_parts(j: &Jobs.Job, box: &Box, w: &Work, how: &How, thing: &T
 /// Writes [bytes] as the thing [name], in one request or in parts.
 export positional fn upload(j: &Jobs.Job, box: &Box, name: [u8], bytes: [u8], how: &How, thing: &Thing) -> bool {
   if length(bytes) <= wanted_part(&how) { return put(&j, &box, name, bytes, &how, &thing) }
-  let w = unsafe {
-    stack(Work(
-      base = null,
-      box = Box(),
-      name = name,
-      how = How(),
-      upload = "",
-      bytes = bytes,
-      file = 0,
-      size = length(bytes),
-      part_bytes = 0,
-      count = 0,
-      is_done = [],
-      notes = "",
-      head = "",
-      goes_up = true,
-      until = none,
-      next = 0,
-      failed = 0,
-      running = 0,
-      first = null,
-    ))
-  }
+  let w = stack(Work(name = name, bytes = bytes, size = length(bytes)))
   return send_parts(&j, &box, &w, &how, &thing)
 }
 
@@ -500,7 +474,6 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
     Surroundings.close_file(file)
     return j.fail(.wrong, ["cannot determine the size of the upload file"])
   }
-  var is_done = false
   if size <= wanted_part(&how) {
     // From the file that said its size, for another one can lie there by now.
     let bytes = j.bytes_of(file = file, size = size)
@@ -508,30 +481,8 @@ export positional fn upload_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u8]
     if length(bytes) != size { return j.fail(.wrong, ["the file `", path, "` cannot be read"]) }
     return put(&j, &box, name, bytes, &how, &thing)
   }
-  let w = unsafe {
-    stack(Work(
-      base = null,
-      box = Box(),
-      name = name,
-      how = How(),
-      upload = "",
-      bytes = "",
-      file = file,
-      size = size,
-      part_bytes = 0,
-      count = 0,
-      is_done = [],
-      notes = "",
-      head = "",
-      goes_up = true,
-      until = none,
-      next = 0,
-      failed = 0,
-      running = 0,
-      first = null,
-    ))
-  }
-  is_done = send_parts(&j, &box, &w, &how, &thing)
+  let w = stack(Work(name = name, file = file, size = size))
+  let is_done = send_parts(&j, &box, &w, &how, &thing)
   Surroundings.close_file(file)
   return is_done
 }
@@ -598,7 +549,7 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
   let is_done: &[u8] = j.room.zeros(count)
   let sums: &[u8] = j.room.zeros(count * Xxh128.digest_bytes)
   if j.room.short or length(is_done) != count { return j.short() }
-  for i in 0..length(is_done) { is_done[i] = '0' }
+  Views.fill(to = is_done, value = '0')
   let before = j.file(j.room.joined([path, ".parts"]), most_notes) else ""
   var noted: [u8] = ""
   var file: u64 = 0
@@ -616,30 +567,19 @@ export positional fn download_file(j: &Jobs.Job, box: &Box, name: [u8], path: [u
   var same = how
   same.if_match = thing.etag
   same.if_none_match = ""
-  let w = unsafe {
-    stack(Work(
-      base = null,
-      box = box,
-      name = name,
-      how = same,
-      upload = "",
-      bytes = "",
-      file = file,
-      size = size,
-      part_bytes = part_bytes,
-      count = count,
-      is_done = is_done,
-      sums = sums,
-      notes = notes,
-      head = head,
-      goes_up = false,
-      until = none,
-      next = 0,
-      failed = 0,
-      running = 0,
-      first = null,
-    ))
-  }
+  let w = stack(Work(
+    box = box,
+    name = name,
+    how = same,
+    file = file,
+    size = size,
+    part_bytes = part_bytes,
+    count = count,
+    is_done = is_done,
+    sums = sums,
+    notes = notes,
+    head = head,
+  ))
   let is_whole = take_over(&j, &w, noted) and go(&w, &j, how.lanes)
   let held = Surroundings.size_of(file) else greatest(u64)
   Surroundings.close_file(file)

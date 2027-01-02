@@ -17,7 +17,7 @@ import DeckTones
 import Views
 
 /// The size of a picture.
-export const wide: u32 = 256
+export const wide: u32 = DeckPictures.wide
 export const tall: u32 = DeckPictures.tall
 /// Room for the memory of any board that the machine has: 32 KiB that a battery can keep, and 256 KiB of patterns.
 export const memory_most: u32 = 32768 + (1 << 18)
@@ -219,8 +219,8 @@ const program: [u8] = [
 const cartridge_bytes: u32 = 16 + 16384 + 8192
 positional fn make(image: &[u8; cartridge_bytes]) {
   let head: [u8] = [0x4E, 0x45, 0x53, 0x1A, 1, 1, 2]
-  for i in 0..length(head) { image[i] = head[i] }
-  for i in 0..length(program) { image[16 + i] = program[i] }
+  Views.copy(to = &image, from = head)
+  Views.copy(to = &image[16..], from = program)
   image[16 + 0x3FFD] = 0x80
 }
 

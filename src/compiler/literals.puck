@@ -109,7 +109,7 @@ positional fn read_fixed(text: [u8], kind: Kinds.Kind) -> u128? {
 }
 
 positional fn read_whole(text: [u8], kind: Kinds.Kind) -> u128? {
-  let negative = length(text) > 0 and text[0] == '-'
+  let negative = is_below_zero(text)
   let size = Texts.parse_digits(text = text[u64(if negative then 1 else 0)..] else "") else { return none }
   return signed(size, negative, kind)
 }

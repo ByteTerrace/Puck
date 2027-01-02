@@ -66,6 +66,31 @@ export positional fn nearest_i32(x: float32) -> i32 {
   return low
 }
 
+/// Returns [nearest_i32] of [x] held to -4,000,000..4,000,000 first, without a branch, as for a sample of sound or a
+/// level. What is no number gives -4,000,000. Added to 1.5 * 2^23, a number of that size has its whole part in the last
+/// bits of the sum.
+export positional fn nearest_bounded(x: float32) -> i32 {
+  return wrap(i32(raw(clamp(x, -4000000.0, 4000000.0) + 12582912.0)) - 0x4B400000)
+}
+
+// The ends of a sample of 16 bits, and a little beside them.
+example {
+  nearest_bounded(0.4) == 0 and nearest_bounded(-0.6) == -1
+  nearest_bounded(32767.2) == 32767 and nearest_bounded(-32768.0) == -32768
+}
+
+// Every quarter from -4,000 to 4,000, with all the middles, and far outside.
+property(quarters: i32 in -16000..=16000) {
+  let x = float32(quarters) / 4.0
+  nearest_bounded(x) == nearest_i32(x)
+}
+
+example {
+  nearest_bounded(0.4) == 0 and nearest_bounded(-0.6) == -1 and nearest_bounded(2.5) == 2
+  nearest_bounded(3999999.5) == 4000000 and nearest_bounded(-3999999.5) == -4000000
+  nearest_bounded(3000000000.0) == 4000000 and nearest_bounded(float32_from_raw(0x7FC00000)) == -4000000
+}
+
 /// Returns the whole number nearest to [x], the even one from the middle, held to the ends of `u32`.
 export positional fn nearest_u32(x: float32) -> u32 {
   let low = floor_u32(x)
@@ -193,8 +218,15 @@ export positional fn smoothstep(from: float32, to: float32, x: float32) -> float
   return t * t * (3.0 - 2.0 * t)
 }
 
-// Whether [a] is within [by] of [b].
-positional fn near(a: float32, b: float32, by: float32) -> bool { return abs(a - b) <= by }
+/// Returns whether [a] is at most [by] away from [b]: never where one of them is no number or [by] is below 0, and not
+/// for two ends without a number of the same sign.
+export positional fn is_near(a: float32, b: float32, by: float32) -> bool { return abs(a - b) <= by }
+
+example {
+  is_near(1.0, 1.5, 0.5) and is_near(-1.0, -1.0, 0.0) and not is_near(1.0, 1.5, 0.25) and not is_near(1.0, 1.0, -1.0)
+  not is_near(float32_from_raw(0x7FC00000), 0.0, 1.0)
+  not is_near(float32_from_raw(0x7F800000), float32_from_raw(0x7F800000), 1.0)
+}
 
 example {
   floor_i32(2.5) == 2 and floor_i32(-2.5) == -3 and floor_i32(-0.25) == -1 and floor_i32(0.99) == 0
@@ -212,27 +244,35 @@ example {
 }
 
 example {
-  near(sin(0.0), 0.0, 0.000001) and near(sin(half_pi), 1.0, 0.000001) and near(sin(pi), 0.0, 0.000001)
-  near(sin(0.5), 0.479425539, 0.000001) and near(sin(-2.0), -0.909297427, 0.000001)
-  near(sin(100.0), -0.506365641, 0.00001)
+  is_near(sin(0.0), 0.0, 0.000001) and is_near(sin(half_pi), 1.0, 0.000001) and is_near(sin(pi), 0.0, 0.000001)
+  is_near(sin(0.5), 0.479425539, 0.000001) and is_near(sin(-2.0), -0.909297427, 0.000001)
+  is_near(sin(100.0), -0.506365641, 0.00001)
   // A large angle is reduced by more bits of a turn than it has itself, and one near zero is its own sine.
-  near(sin(100000.0), 0.0357487980, 0.000001) and sin(0.00001) == 0.00001 and sin(-0.00001) == -0.00001
+  is_near(sin(100000.0), 0.0357487980, 0.000001) and sin(0.00001) == 0.00001 and sin(-0.00001) == -0.00001
   sin(float32_from_raw(0x7F800000)) == 0.0 and cos(float32_from_raw(0x7FC00000)) == 0.0
-  near(cos(0.0), 1.0, 0.000001) and near(cos(pi), -1.0, 0.000001) and near(cos(1.0), 0.540302306, 0.000001)
-  near(cos(-4.0), -0.653643621, 0.000001)
-  near(exp(0.0), 1.0, 0.000001) and near(exp(1.0), 2.71828183, 0.000001) and near(exp(-1.0), 0.367879441, 0.0000001)
-  near(exp(10.0), 22026.4658, 0.01) and exp(-200.0) == 0.0 and raw(exp(200.0)) == 0x7F800000
-  near(pow(2.0, 10.0), 1024.0, 0.01) and near(pow(9.0, 0.5), 3.0, 0.00001) and near(pow(0.5, 2.0), 0.25, 0.000001)
-  pow(0.0, 2.0) == 0.0 and pow(5.0, 0.0) == 1.0 and near(pow(10.0, -2.0), 0.01, 0.0000001)
-  near(pow(0.2, 2.2), 0.0289911763, 0.000001)
-  near(atan2(1.0, 1.0), 0.785398163, 0.00002) and near(atan2(1.0, 0.0), half_pi, 0.00002)
-  near(atan2(0.0, -1.0), pi, 0.00002) and near(atan2(-1.0, -1.0), -2.35619449, 0.00002)
-  near(atan2(-0.5, 2.0), -0.244978663, 0.00002) and atan2(0.0, 0.0) == 0.0
+  is_near(cos(0.0), 1.0, 0.000001) and is_near(cos(pi), -1.0, 0.000001) and is_near(cos(1.0), 0.540302306, 0.000001)
+  is_near(cos(-4.0), -0.653643621, 0.000001)
+  is_near(exp(0.0), 1.0, 0.000001)
+      and is_near(exp(1.0), 2.71828183, 0.000001)
+      and is_near(exp(-1.0), 0.367879441, 0.0000001)
+  is_near(exp(10.0), 22026.4658, 0.01) and exp(-200.0) == 0.0 and raw(exp(200.0)) == 0x7F800000
+  is_near(pow(2.0, 10.0), 1024.0, 0.01)
+      and is_near(pow(9.0, 0.5), 3.0, 0.00001)
+      and is_near(pow(0.5, 2.0), 0.25, 0.000001)
+  pow(0.0, 2.0) == 0.0 and pow(5.0, 0.0) == 1.0 and is_near(pow(10.0, -2.0), 0.01, 0.0000001)
+  is_near(pow(0.2, 2.2), 0.0289911763, 0.000001)
+  is_near(atan2(1.0, 1.0), 0.785398163, 0.00002) and is_near(atan2(1.0, 0.0), half_pi, 0.00002)
+  is_near(atan2(0.0, -1.0), pi, 0.00002) and is_near(atan2(-1.0, -1.0), -2.35619449, 0.00002)
+  is_near(atan2(-0.5, 2.0), -0.244978663, 0.00002) and atan2(0.0, 0.0) == 0.0
   // Only the direction counts, at every size.
   // Both of these are too small for a whole first bit, and the two after them near the largest.
   let small = float32_from_raw(0x00000400)
-  near(atan2(small, small), 0.785398163, 0.00002)
-  near(atan2(30000000000000000000000000000000000000.0, -30000000000000000000000000000000000000.0), 2.35619449, 0.00002)
+  is_near(atan2(small, small), 0.785398163, 0.00002)
+  is_near(
+    atan2(30000000000000000000000000000000000000.0, -30000000000000000000000000000000000000.0),
+    2.35619449,
+    0.00002,
+  )
   smoothstep(0.0, 1.0, -1.0) == 0.0 and smoothstep(0.0, 1.0, 2.0) == 1.0 and smoothstep(0.0, 2.0, 1.0) == 0.5
-  near(smoothstep(1.0, 0.0, 0.25), 0.84375, 0.000001)
+  is_near(smoothstep(1.0, 0.0, 0.25), 0.84375, 0.000001)
 }

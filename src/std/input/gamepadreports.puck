@@ -5,7 +5,9 @@
 /// written to it next (`Drivers.wants`). Whoever has the device open does the rest, and a list of bytes can stand for
 /// it.
 module GamepadReports
+import Bits
 import Controls
+import Fnv
 import PlayerDevices
 import Devices
 import GamepadModels
@@ -78,14 +80,11 @@ export positional fn tell(t: &Teller, ring: &Devices.Ring, now: Report, time: u3
       and t.put(&ring, .axis, u16(Devices.Axis.right_trigger), now.right_trigger, time) {
     was.right_trigger = now.right_trigger
   }
-  var left = u32((was.buttons ^ now.buttons) & ~by_travel)
-  while left != 0 bound 33 else { return } {
-    let nth = tzcnt(left)
-    let bit = 1u32 << nth
-    left = left & (left - 1)
+  Bits.each(of = u32((was.buttons ^ now.buttons) & ~by_travel), do = (nth) {
+    let bit = 1u32 << (nth & 31)
     let on = u32(now.buttons) & bit != 0
     if t.put(&ring, .button, u16(nth), if on then 1 else 0, time) { was.buttons = was.buttons ^ Gamepads.Buttons(bit) }
-  }
+  })
   was.left = t.told_stick(&ring, u16(Devices.Axis.left_x), was.left, now.left, time)
   was.right = t.told_stick(&ring, u16(Devices.Axis.right_x), was.right, now.right, time)
   was.touch = t.told_touch(&ring, .right_touchpad, 0, was.touch, now.touch, time)
@@ -118,7 +117,7 @@ positional fn told_touch(
       else if now.is_down then Devices.Phase.move
       else Devices.Phase.end
   let at = if now.is_down then now else was
-  let place = wrap(i32((u32(at.y) << 16) | at.x))
+  let place = wrap(i32(Bits.halves(low = at.x, high = at.y)))
   let code = Devices.contact_code(sort = sort, id = id, phase = phase)
   if at.force != PlayerDevices.whole {
     // Only this thread writes. Once there are two places the contact cannot fail behind its force.
@@ -137,28 +136,12 @@ export positional fn leave(t: &Teller, ring: &Devices.Ring, time: u32) -> bool {
   return true
 }
 
-// The hash FNV-1a of 32 bits: what it begins with, and what each step multiplies by.
-const hash_begins: u32 = 0x811C9DC5
-const hash_by: u32 = 0x01000193
-
 /// The number of a device by which the stream knows it: the same whenever it comes, wherever it is plugged in, if
 /// [name] is what the device says of itself.
 export positional fn number_of(vendor: u16, product: u16, name: [u8]) -> u32 in 1.. {
-  var sum = hash_begins
-  for b in name { sum = wrap((sum ^ b) * hash_by) }
-  let last = wrap((sum ^ product) * hash_by) ^ (u32(vendor) << 7)
+  let sum = Fnv.bytes32(data = name, from = Fnv.start32)
+  let last = Fnv.word32(hash = sum, word = product) ^ (u32(vendor) << 7)
   return max(last, 1)
-}
-
-/// Brings a number from [low] to [high] to -32767 to 32767.
-export fn centred(value: i32, low: i32, high: i32) -> i32 in -Controls.full..=Controls.full {
-  if high <= low { return 0 }
-  let at = clamp(value, low, high)
-  return clamp(
-    (at - i64(low)) * (2 * Controls.full) / max(high - i64(low), 1) - Controls.full,
-    -Controls.full,
-    Controls.full,
-  )
 }
 
 /// Brings a trigger that rests up to [low] and is pulled at [high] to 0 to 32767.
@@ -176,10 +159,6 @@ export fn calibrated(value: i32, middle: i32, below: i32, above: i32) -> i32 in 
 }
 
 example {
-  centred(value = -32768, low = -32768, high = 32767) == -32767
-      and centred(value = 255, low = 0, high = 255) == 32767
-      and centred(value = 300, low = 0, high = 255) == 32767
-  centred(value = 5, low = 0, high = 0) == 0
   pulled(value = 255, low = 8, high = 255) == 32767
       and pulled(value = 8, low = 8, high = 255) == 0
       and pulled(value = 400, low = 0, high = 200) == 32767

@@ -52,7 +52,7 @@ export positional fn key(c: &Writing.Writer, node: u32, of: Rests) -> [u8] {
   let _ = p.string("summaries")
   let _ = p.word(form)
   let _ = p.long_text(of.compiler)
-  for at in 0..Effort.marked { let _ = p.word(Effort.mark(of.effort, at)) }
+  Effort.write_marks(&p, of.effort)
   let _ = p.long_text(of.imported)
   let _ = p.long_text(of.imported_whole)
   let _ = p.long_text(Recalling.whole(&c, node, ""))

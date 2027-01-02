@@ -113,8 +113,7 @@ const half_life = Durations.hours(2)   // A token that holds this long or longer
 
 /// Returns the resource that a scope is of: without `/.default` at its end.
 export positional fn resource_of(scope: [u8]) -> [u8] {
-  if not Texts.ends_with(text = scope, end = default_scope) { return scope }
-  return scope[0..length(scope) - length(default_scope)] else scope
+  return Texts.without_end(text = scope, end = default_scope) else scope
 }
 
 example {
@@ -176,16 +175,11 @@ unsafe fn give(job: ptr, own: ptr, want: ptr, to: ptr) -> u32 {
   return if is_done then 1 else 0
 }
 
-positional fn put_encoded(j: &Jobs.Job, to: &Lists.List(u8), text: [u8]) {
-  let one = stack([u8; 3])
-  for c in text { j.room.push_all(&to, Urls.encoded(c, false, &one)) }
-}
-
 // An address with the parameters of a request.
 positional fn address_of(j: &Jobs.Job, endpoint: [u8], pairs: [[u8]]) -> [u8] {
   let all = stack(Lists.List(u8))
   j.room.push_all(&all, endpoint)
-  var sign: u8 = if Texts.find(text = endpoint, part = "?") == none then '?' else '&'
+  var sign: u8 = if Texts.contains(text = endpoint, part = "?") then '&' else '?'
   for i in 0..length(pairs) / 2 {
     let name = pairs[2 * i]
     if name == "" { continue }
@@ -193,7 +187,7 @@ positional fn address_of(j: &Jobs.Job, endpoint: [u8], pairs: [[u8]]) -> [u8] {
     sign = '&'
     j.room.push_all(&all, name)
     j.room.push(&all, '=')
-    put_encoded(&j, &all, pairs[2 * i + 1])
+    Urls.push_encoded(&j.room, &all, pairs[2 * i + 1], false)
   }
   return all.used()
 }
@@ -237,8 +231,9 @@ positional fn send_request(
   return HttpRequests.send(&j, &request, &response)
 }
 
-// Reads a nonnegative whole or plain fractional count of seconds, validating all digits behind any point.
-positional fn read_nonnegative_seconds(d: &JsonTrees.Tree, field: u32?) -> u64? {
+/// Returns the whole seconds of [field] of [d], a nonnegative count that a service writes as a JSON number or string,
+/// with or without a fraction. All digits behind a point are checked. Returns `none` for anything else.
+export positional fn seconds_in(d: &JsonTrees.Tree, field: u32?) -> u64? {
   let text = if d.kind(field) == .number then d.digits(field) else (d.text(field) else "")
   let number = Decimals.read(text, 0)
   if number.end == 0 or number.end != length(text) or number.is_negative { return none }
@@ -330,13 +325,13 @@ positional fn end_of(d: &JsonTrees.Tree, now: Instants.Instant) -> Instants.Inst
       let seconds: i64 in Instants.first_unix..=Instants.last_unix = whole else { return none }
       return Instants.from_unix(seconds)
     }
-    let seconds = read_nonnegative_seconds(&d, field) else { return none }
+    let seconds = seconds_in(&d, field) else { return none }
     if seconds > Instants.last_unix { return none }
     return Instants.from_unix(i64(seconds))
   }
   if let at = TimeTexts.read_rfc3339(text = text) { return at }
   if let at = read_msi_date(text) { return at }
-  let life = read_nonnegative_seconds(&d, d.member(0, "expires_in")) else { return none }
+  let life = seconds_in(&d, d.member(0, "expires_in")) else { return none }
   return now.plus_seconds(life)
 }
 
@@ -429,7 +424,7 @@ positional fn take(
     // Cloud Shell has both one deeper.
     if code == "" and is_read { code = d.text(d.find(0, "/error/code")) else "" }
     if text == "" and is_read { text = d.text(d.find(0, "/error/message")) else "" }
-    if word != "" and Texts.find(text = text, part = word) != none { text = "" }
+    if word != "" and Texts.contains(text = text, part = word) { text = "" }
     return HttpRequests.fail_with_status(&j, &response, what, code, text)
   }
   let token = if is_read then (d.text_of("access_token") else "") else ""
@@ -473,8 +468,7 @@ positional fn by_service_fabric(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Ad
   let word = j.variable("IDENTITY_HEADER")
   if not can_ask(&j, "IDENTITY_ENDPOINT", endpoint) { return false }
   let pin: &[u8] = j.room.zeros(thumbprint_bytes)
-  let digits = j.room.copy(j.variable("IDENTITY_SERVER_THUMBPRINT"))
-  for i in 0..length(digits) { digits[i] = Texts.lowercase(c = digits[i]) }
+  let digits = j.room.lowercased(j.variable("IDENTITY_SERVER_THUMBPRINT"))
   let at = stack(Urls.Url)
   let has_tls = Urls.read(text = endpoint, to = &at) and Urls.has_scheme(url = &at, scheme = "https")
   if has_tls and (length(digits) != 2 * thumbprint_bytes or not Texts.read_hex(text = digits, to = &pin)) {
@@ -613,7 +607,7 @@ positional fn by_arc(j: &Jobs.Job, s: &Setup, resource: [u8], to: &Admissions.Gr
 positional fn by_machine(j: &Jobs.Job, s: &Setup, resource: [u8], is_chained: bool, to: &Admissions.Grant) -> bool {
   let given = j.variable("AZURE_POD_IDENTITY_AUTHORITY_HOST")
   let whole = if given == "" then imds_origin else given
-  let base = if Texts.ends_with(text = whole, end = "/") then whole[0..sat(length(whole) - 1)] else whole
+  let base = Texts.without_end(text = whole, end = "/") else whole
   if not can_ask(&j, "AZURE_POD_IDENTITY_AUTHORITY_HOST", base) { return false }
   let url = address_of(
     &j,

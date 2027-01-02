@@ -13,16 +13,14 @@ import Network
 import Os
 import Surroundings
 import SystemErrors
+import TrialTallies
 import Texts
 import Timers
-
-struct Count { tried: u32 = 0 failed: u32 = 0 }
+import Views
 
 positional fn say(text: [u8]) { let _ = Os.out(text = text) }
-positional fn holds(c: &Count, does: bool, what: [u8]) {
-  c.tried = sat(c.tried + 1)
-  if does { return }
-  c.failed = sat(c.failed + 1)
+positional fn holds(c: &TrialTallies.Tally, does: bool, what: [u8]) {
+  if c.hold(does) { return }
   say("DOES NOT HOLD: ")
   say(what)
   say("\n")
@@ -31,19 +29,18 @@ positional fn soon() -> Timers.Reading { return Surroundings.timer().plus(Durati
 
 // The address of this machine for [port], by IPv4 or by IPv6.
 positional fn here(is_v4: bool, port: u32, to: &[u8; 18]) {
-  for i in 0..18 { to[i] = 0 }
+  to = 0
   if is_v4 {
     to[10] = 0xFF
     to[11] = 0xFF
     to[12] = 127
   }
   to[15] = 1
-  to[16] = u8((port >> 8) & 255)
-  to[17] = u8(port & 255)
+  Views.write_big_number(to, 16, 2, port)
 }
 
 // Sends from one box to the other, and an answer to where that came from.
-positional fn both_ways(c: &Count, a: u64, a_port: u32, b: u64, b_port: u32, is_v4: bool, what: [u8]) {
+positional fn both_ways(c: &TrialTallies.Tally, a: u64, a_port: u32, b: u64, b_port: u32, is_v4: bool, what: [u8]) {
   let to = stack([u8; 18])
   let from = stack([u8; 18])
   let own = stack([u8; 18])
@@ -58,7 +55,7 @@ positional fn both_ways(c: &Count, a: u64, a_port: u32, b: u64, b_port: u32, is_
   holds(&c, room[0..min(more, 64)] == "and back" and from == to, what)
 }
 
-positional fn connects(c: &Count, near: bool) {
+positional fn connects(c: &TrialTallies.Tally, near: bool) {
   let port = stack([u32; 1])
   let door = Surroundings.open_door(false, 0, near, port)
   holds(&c, door != 0 and port[0] != 0, "a door opens")
@@ -93,7 +90,7 @@ positional fn connects(c: &Count, near: bool) {
 
 entry(start: ptr) -> u32 {
   Network.begin()
-  let c = stack(Count)
+  let c = stack(TrialTallies.Tally)
   let is_alone = unsafe { Os.argument(start = start, index = 1, to = &stack([u8; 16])) == "alone" }
   let ports = stack([[u32; 1]; 3])
   // One as the system has it, and then two of the kind that is tried.
@@ -139,7 +136,7 @@ entry(start: ptr) -> u32 {
     }
   }
   let w = stack(Texts.Writer(to = stack([u8; 100])))
-  w.write_number(c.tried)
+  w.write_number(sat(c.held + c.failed))
   w.write(" things tried, of which did not hold: ")
   w.write_number(c.failed)
   w.write("\n")

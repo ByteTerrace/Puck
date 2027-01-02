@@ -49,7 +49,6 @@ import Recalling
 import Relied
 import ResultCaches
 import Said
-import Sha256
 import SourceFacts
 import Spreading
 import Subjects
@@ -514,9 +513,7 @@ export positional fn beside_names(p: &Program, path: [u8], to: &Lists.List([u8])
 export positional fn place_of(p: &Program, k: u32, node: u32, past: u32) -> [u8] {
   let unit = p.units.get(k) else { return "" }
   let tree = &tree_of(unit)[0] else { return "" }
-  let source = tree.tokens.source
-  var at: u32 = sat(past + 1)
-  for n in 0..min(tree.start(node), length(source)) { if source[n] == '\n' { at = sat(at + 1) } }
+  let at: u32 = sat(Texts.line_of(tree.tokens.source, tree.start(node)) + past)
   return p.room.joined([unit.path, ":", p.room.decimal(at)])
 }
 
@@ -526,17 +523,11 @@ export positional fn failed(p: &Program, k: u32, node: u32, line: u32, code: Sai
   let unit = p.units.get(k) else { return }
   let tree = &tree_of(unit)[0] else { return }
   let source = tree.tokens.source
-  var at: u64 = tree.start(node)
-  var left: u32 = (max(line, 1) - 1)
-  while left > 0 and at < length(source) bound greatest(u32) {
-    if source[at] == '\n' { left = (left - 1) }
-    at = (at + 1)
-  }
-  while at < length(source) and (source[at] == ' ' or source[at] == '\t') bound greatest(u32) {
-    at = (at + 1)
-  }
-  var end = at
-  while end < length(source) and source[end] != '\n' bound greatest(u32) { end = (end + 1) }
+  let lines = stack(Texts.Cursor(rest = source[tree.start(node)..] else ""))
+  for _ in 1..max(line, 1) { let _ = lines.read_part('\n') }
+  let from = Texts.trimmed_start_where(lines.rest, (c) { c == ' ' or c == '\t' })
+  let at: u64 = sat(length(source) - length(from))
+  let end: u64 = sat(at + Texts.end_of_part(from, '\n'))
   tell(&p, unit.path, source, code, Grammar.Span(clamp(at), clamp(end)), text, note, "", Grammar.Span(0, 0))
   settle(&p)
 }
@@ -1226,7 +1217,7 @@ positional fn digest_of(p: &Program, t: &Types.Table, type: u32) -> [u8] {
 positional fn push_lie(room: &Supplies.Supply, to: &Lists.List(u8), one: Summaries.Lies) {
   room.push(&to, u8(one.how))
   // Both are ways of 128 bits.
-  for number in stack([one.view, one.source]) { room.push_bytes(&to, number) }
+  room.push_each_bytes(&to, stack([one.view, one.source]))
 }
 
 /// What a module learned of a struct of another one, whose name is [home] ([Summaries.Lies]).
@@ -1261,15 +1252,11 @@ export positional fn halves_of(p: &Program, n: u32, room: &Supplies.Supply, name
 /// There is no full stop at its end.
 export positional fn unjudged_words(room: &Supplies.Supply, count: u32, names: [u8], work: u32, walks: u32) -> [u8] {
   let counts = stack([u32; 5])
-  var rest = names
-  while length(rest) > 0 bound greatest(u32) {
-    let end = Texts.end_of_part(rest, '\n')
-    let line = rest[0..end]
-    var flags: [u8] = ""
-    for k in 0..length(line) { if line[k] == ' ' { flags = line[k + 1..] else "" } }
+  let lines = stack(Texts.Cursor(rest = names))
+  while lines.rest != "" bound greatest(u32) {
+    let flags = Texts.last_part(lines.read_part('\n'), ' ')
     let gap = Summaries.Gaps(u8((Texts.parse_u64(text = flags) else 0) & 0xFF))
     for k in 0..length(reasons) { if gap & reasons[k] != .none { counts[k] = sat(counts[k] + 1) } }
-    rest = rest[end + 1..] else ""
   }
   let text = stack(Lists.List(u8))
   room.push_all(&text, room.decimal(count))
@@ -1743,17 +1730,14 @@ positional fn selection_of(p: &Program, k: u32, needs: [u32]) -> [u8] {
     p.room.push_all(&made, p.room.joined(["/", t.run(face.name), "=", t.run(provider.name)]))
   }
   if made.is_empty() { return "" }
-  let digest: &[u8] = p.room.zeros(Sha256.digest_bytes)
-  if let out = &digest[0..Sha256.digest_bytes] { Sha256.hash(data = made.used(), out = out) }
-  return digest
+  return p.room.sha256(made.used())
 }
 
 // Has [needs] take the unit [at] once. One that is at what it names waits for the unit under way, which so does not
 // wait for it.
 positional fn need(p: &Program, needs: &Lists.List(u32), at: u32) {
   if (p.units.get(at) else Unit()).state == 1 { return }
-  for had in needs.used() { if had == at { return } }
-  p.room.push(&needs, at)
+  p.room.push_new(&needs, at)
 }
 
 // By unit whether it is one of [needs], or one that those see.
@@ -1815,7 +1799,7 @@ unsafe fn read_jobs(given: ptr) -> u32 {
   let wave = &view_from_pointer(&[Wave], reader.shared, 1)[0]
   let p = &view_from_pointer(&[Program], wave.program, 1)[0]
   let names = &view_from_pointer(&[Names], wave.names, 1)[0]
-  let by = &view_from_pointer(&[Pages.System], wave.by, 1)[0]
+  let by = &Pages.system_at(u64(wave.by))[0]
   if not reader.is_open {
     if not reader.kept.open(by = &by, first = first_bytes) or not reader.work.open(by = &by, first = first_bytes) {
       return 0
@@ -1922,9 +1906,7 @@ positional fn read_one(p: &Program, names: &Names, reader: &Reader, wave: &Wave,
   // What is found of a module with a `migrate` hangs on the state before as well, so its stamp takes that in.
   let before = before_of(&p, unit.name)
   if length(before) > 0 {
-    let digest: &[u8] = reader.scratch.zeros(Sha256.digest_bytes)
-    if let out = &digest[0..Sha256.digest_bytes] { Sha256.hash(data = before, out = out) }
-    reader.scratch.push_all(&imported, digest)
+    reader.scratch.push_all(&imported, reader.scratch.sha256(before))
   }
   let beside = stack(Lists.List(Subjects.Beside))
   for one in p.beside.used() { if one.path == unit.path { reader.room.push(&beside, one.file) } }
@@ -2166,7 +2148,7 @@ positional fn read_tests(p: &Program, names: &Names, k: u32, crew: Crews.Crew, b
     let at = local_unit(&p, k, named(&names, &own, &t, &tree, id))
     if at == nowhere or at == k { continue }
     if not plan(&p, &names, at, 0) { return false }
-    if not any(for had in asides.used() { had == at }) { p.room.push(&asides, at) }
+    p.room.push_new(&asides, at)
   }
   if let unit = &p.units.used()[k] { unit.asides = asides.used() }
   if not run(&p, &names, crew, &by) { return false }
@@ -2282,7 +2264,7 @@ positional fn vetting_stamp(p: &Program, unit: &Unit, c: &Writing.Writer) -> [u8
   let all = stack(Lists.List(u8))
   p.room.push_all(&all, unit.stamp)
   // And on how hard it was looked at.
-  for at in 0..Effort.marked { p.room.push_number(&all, u64(Effort.mark(p.effort, at))) }
+  Effort.push_marks(&p.room, &all, p.effort)
   return Recalling.hashed(&c, all.used())
 }
 
@@ -2459,11 +2441,6 @@ positional fn check(p: &Program, k: u32, crew: Crews.Crew, by: &Pages.System) ->
   return is_whole
 }
 
-positional fn words_of(words: [u8], run: Said.Run) -> [u8] {
-  let from = words[run.start..] else ""
-  return from[0..run.length] else from
-}
-
 // Keeps the message [one] of the file [path] until all are read, when [settle] shows them.
 export positional fn say(p: &Program, path: [u8], source: [u8], one: Said.Mistake, edits: [Said.Edit], words: [u8]) {
   say_of(&p, path, source, one, edits, words, false)
@@ -2591,9 +2568,9 @@ positional fn filled(p: &Program, one: Told, also: [Excerpts.Also]) -> Told {
   made.code = Said.name_of(one.said.code)
   made.edits = wrap(u32(length(mends)))
   made.trust = Excerpts.trust(mends)
-  made.problem = p.room.copy(words_of(one.words, one.said.problem))
-  made.note = p.room.copy(words_of(one.words, one.said.note))
-  made.help = p.room.copy(words_of(one.words, one.said.help))
+  made.problem = p.room.copy(Said.text_of(one.words, one.said.problem))
+  made.note = p.room.copy(Said.text_of(one.words, one.said.note))
+  made.help = p.room.copy(Said.text_of(one.words, one.said.help))
   made.shown = p.room.copy(p.page.text.used())
   return made
 }
@@ -2605,8 +2582,8 @@ positional fn is_again(all: [Told], one: Told, other: u32) -> bool {
 }
 
 positional fn is_same(a: Told, b: Told) -> bool {
-  let name = words_of(a.words, a.said.name)
-  return name != "" and name == words_of(b.words, b.said.name) and (a.said.code == .N002) == (b.said.code == .N002)
+  let name = Said.text_of(a.words, a.said.name)
+  return name != "" and name == Said.text_of(b.words, b.said.name) and (a.said.code == .N002) == (b.said.code == .N002)
 }
 
 positional fn is_before(all: [Told], a: u32, b: u32) -> bool {

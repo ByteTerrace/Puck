@@ -4,6 +4,7 @@
 /// A table that there is already is found by its hash.
 module ConstantTables
 import Arenas
+import Bits
 import Edges
 import Growable
 import Indexes
@@ -175,14 +176,12 @@ positional fn table_of(t: &Tables, o: &Output.Output, home: u32, at: u32, column
 export positional fn number_of_variant(t: &Types.Table, type: u32, nth: u32) -> Edges.End {
   let is = t.row(type).is
   let part = t.parts(is.parts)[nth] else Types.Part()
-  return if is.marks & .numbered == .none then Edges.of(nth) else Types.number_of(.i256, t.run(part.number))
+  return Types.number_of_variant(&t, is, part, nth)
 }
 
 /// How many numbers a value of [type] is made of: one for each lane of each of its atoms.
 export positional fn numbers_in(t: &Types.Table, type: u32) -> u64 {
-  var all: u64 = 0
-  for one in t.atoms(type) { all = (all + max(t.row(one).is.lanes, 1)) }
-  return all
+  return sum(for one in t.atoms(type) { u64(max(t.row(one).is.lanes, 1)) })
 }
 
 /// Writes into [image], which is zeros, at [at] the value of [type] whose numbers begin at [from] of [numbers], and
@@ -288,11 +287,8 @@ positional fn puts(image: &[u8], at: u32, size: u32, number: Edges.End) {
 /// The number of [kind] that lies at [at] of [image].
 export positional fn number_at(image: [u8], at: u32, kind: Kinds.Kind) -> Edges.End {
   let size = min(max(kind.bytes(), 1), 32)
-  var bits = Views.read_number(image, at, size, 0u256)
-  if kind.is_signed() and size < 32 and (bits >> (8 * size - 1)) & 1 != 0 {
-    bits = bits | (greatest(u256) << (8 * size))
-  }
-  return Edges.of(wrap(i256(bits)))
+  let bits = Views.read_number(image, at, size, 0u256)
+  return Edges.of(if kind.is_signed() then Bits.signed(bits, 8 * size) else wrap(i256(bits)))
 }
 
 // PIR has no table of numbers of 256 bits: each is four words there, the lowest first.
@@ -374,6 +370,6 @@ export positional fn cell(o: &Output.Output, home: u32, name: u32) -> u32 {
   o.now.push_all(&to, o.text(name))
   let made = o.symbol(to.used())
   // A module has a handful of cells.
-  if not any(for had in o.m.cells.used() { had == made }) { o.room.push(&o.m.cells, made) }
+  o.room.push_new(&o.m.cells, made)
   return made
 }

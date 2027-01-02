@@ -2,6 +2,7 @@
 /// goes there is made of UTF-8 here. What goes into a file or a pipe stays as it is.
 module WinStreams implements Streams
 import Services
+import WinStartup
 import Utf16
 import Utf8
 
@@ -14,7 +15,6 @@ unsafe {
     fn ReadConsoleW(console: ptr, units: ptr, count: u32, read: ptr, control: ptr) -> i32
     fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
     fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
-    fn GetLastError() -> u32
   }
 }
 
@@ -22,7 +22,6 @@ unsafe {
 const std_input_handle: u32 = 0xFFFFFFF6       // -10, -11 and -12
 const std_output_handle: u32 = 0xFFFFFFF5
 const std_error_handle: u32 = 0xFFFFFFF4
-const gen_failure: u32 = 31
 const handle_eof: u32 = 38
 const is_broken: u32 = 109
 const insufficient_buffer: u32 = 122
@@ -40,11 +39,6 @@ export fn standard(which: Services.Standard) -> u64 {
   return if stream == greatest(u64) then 0 else stream
 }
 
-fn said() -> u32 {
-  let code = unsafe { GetLastError() }
-  return if code == 0 then gen_failure else code
-}
-
 export fn read(stream: u64, to: &[u8]) -> Services.Answer {
   if unsafe { length(to) >= utf8_per_unit and GetConsoleMode(console = ptr(stream), mode = stack(size(u32))) != 0 } {
     return unsafe { typed(console = ptr(stream), to = &to) }
@@ -56,7 +50,7 @@ export fn read(stream: u64, to: &[u8]) -> Services.Answer {
   } {
     return Services.Answer(value = got[0])
   }
-  let code = said()
+  let code = WinStartup.said()
   // The other end of the pipe is gone, and nothing more comes.
   return if code == is_broken or code == handle_eof then Services.Answer() else Services.Answer(code = code)
 }
@@ -67,7 +61,7 @@ unsafe fn typed(console: ptr, to: &[u8]) -> Services.Answer {
   let got = stack([0u32])
   let count = min(length(to) / utf8_per_unit, at_once)
   if ReadConsoleW(console = console, units = address(units), count = count, read = address(got), control = null) == 0 {
-    return Services.Answer(code = said())
+    return Services.Answer(code = WinStartup.said())
   }
   if units[0] == ctrl_z { return Services.Answer() }
   let text = Utf16.to_name(units = units[0..got[0]] else [], to = &to) else {
@@ -91,7 +85,7 @@ export fn write(stream: u64, bytes: [u8]) -> Services.Answer {
       overlapped = null,
     ) == 0
   } {
-    return Services.Answer(code = said())
+    return Services.Answer(code = WinStartup.said())
   }
   return Services.Answer(value = done[0])
 }
@@ -109,7 +103,7 @@ unsafe fn shown(console: ptr, text: [u8]) -> Services.Answer {
     written = address(done),
     reserved = null,
   ) == 0 {
-    return Services.Answer(code = said())
+    return Services.Answer(code = WinStartup.said())
   }
   // A console takes all of so few units.
   return Services.Answer(value = part.bytes)
@@ -148,5 +142,7 @@ example {
 }
 
 export fn replace(which: Services.Standard, stream: u64) -> u32 {
-  return unsafe { if SetStdHandle(which = name_of(which = which), handle = ptr(stream)) == 0 then said() else 0 }
+  return unsafe {
+    if SetStdHandle(which = name_of(which = which), handle = ptr(stream)) == 0 then WinStartup.said() else 0
+  }
 }

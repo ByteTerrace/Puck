@@ -234,7 +234,7 @@ positional fn read_options(m: &Shell.Shell, typed: &CommandLines.Parsed, o: &Opt
   o.has_pace = CommandLines.given(&typed, CommandLine.opt_headless)
   o.has_replay = CommandLines.given(&typed, CommandLine.opt_replay)
   o.has_given = length(typed.forwarded) != 0
-  for word in typed.forwarded { m.room.push_all(&o.given, m.room.joined([word, "\0"])) }
+  for word in typed.forwarded { m.room.push_terminated(&o.given, word) }
   let one = stack(CommandLines.items(&typed))
   while one.next() bound CommandLines.most_words {
     if one.is_operand {
@@ -373,7 +373,7 @@ positional fn explain(m: &Shell.Shell, o: &Options, l: &Look, r: Performing.Run)
   for one in files.used() {
     let bytes = m.read(one.text) else ""
     let text = code_of(bytes)
-    if text != "" { m.room.push(&images, Image(digest = m.room.copy(Stores.digest_of(&m, bytes)), text = text)) }
+    if text != "" { m.room.push(&images, Image(digest = m.room.copy(m.room.sha256(bytes)), text = text)) }
   }
   w.find_images(images.used())
   w.count()
@@ -621,7 +621,7 @@ positional fn code_of(file: [u8]) -> [u8] {
   if (file[0..7] else "") != "PUCKPKM" or length(file) < 96 { return "" }
   let imports: u64 = load(u32, file[72..76])
   let exports: u64 = load(u32, file[76..80])
-  let at = (96 + imports * 80 + exports * 48 + 15) & ~15u64
+  let at = Integers.align_up(x = 96 + imports * 80 + exports * 48, to = 16) else 0
   return file[at..(at + load(u32, file[56..60]))] else ""
 }
 
@@ -745,9 +745,8 @@ positional fn called(w: &Work, i: u32) -> Called {
   let met = l.threads.get(i) else { return Called(name = "", group = "") }
   let name = met.name
   if Texts.starts_with(text = name, front = "helper ") { return Called(name = name, group = "helpers of the ticks") }
-  let front: [u8] = "export "
-  if Texts.starts_with(text = name, front = front) {
-    let number = Texts.parse_u64(text = name[length(front)..] else "") else greatest(u32)
+  if let behind = Texts.without_start(text = name, front = "export ") {
+    let number = Texts.parse_u64(text = behind) else greatest(u32)
     let own = w.exports.used()[number] else name
     return Called(name = own, group = own)
   }
@@ -809,7 +808,11 @@ positional fn outside(w: &Work, at: u64) -> [u8] {
 positional fn share(p: &Excerpts.Page, part: u64, whole: u64, width: u32) {
   let made = stack(Excerpts.Page)
   made.room.open(&p.room.from)
-  made.write(Texts.decimal_steps(wrap(u64(u128(part) * 1000 / max(whole, 1))), 1, stack([u8; Texts.longest_number])))
+  made.write(Texts.decimal_steps(
+    Integers.scale(x = part, by = 1000, over = max(whole, 1)),
+    1,
+    stack([u8; Texts.longest_number]),
+  ))
   made.write(" %")
   Columns.put_right(&p.room, &p.text, made.text.used(), width)
 }
@@ -907,12 +910,12 @@ positional fn tell(w: &Work) {
     var told: u32 = 0
     for one in ranks {
       let name = one.name
-      if not Texts.starts_with(text = name, front = front) { continue }
+      let behind = Texts.without_start(text = name, front = front) else { continue }
       if told >= most_functions or one.count * 500 < group.count { break }
       told += 1
       share(&p, one.count, group.count, 9)
       p.write("  ")
-      p.write(name[length(front)..] else "")
+      p.write(behind)
       p.write("\n")
     }
   }

@@ -8,6 +8,7 @@
 /// slant is the same camera with a steep tilt, a far place and a narrow field.
 module Cameras
 import Headings
+import Lattices
 import Springs
 
 /// What kind of camera it is. Lengths are those of the world, turns are parts of a full one.
@@ -36,8 +37,7 @@ export fn begun(at: fixed64x2, turn: fixed64, style: Style) -> Camera {
 
 // What lies to the right in the picture.
 fn right_of(turn: fixed64) -> unit64x2 {
-  let part: fixed64 in 0..1 = from_raw(raw(turn) & greatest(u16))
-  return Headings.from_angle(turns = unit64(part))
+  return Headings.from_angle(turns = unit64(Lattices.part(turn)))
 }
 
 /// Where on the ground a push of the stick goes (+x right, +y towards the player).
@@ -151,4 +151,22 @@ export positional fn ray(v: View, at: float32x2) -> float32x3 {
   let up = -at.y / v.zoom.y
   let on = v.down.x + up * v.down.y
   return (v.right.x * across + v.right.y * on, v.right.y * across - v.right.x * on, up * v.down.x - v.down.y)
+}
+
+// ---- A picture that is seen from straight before
+
+/// Where a point [p] of a flat field is on the screen. The field has the size [field] and (0, 0) in its middle, and it
+/// is shown as large as fits into a screen of the size [screen], whole and in its own shape. [p] goes on to the right
+/// and down the screen as its numbers say, so that a caller whose y goes up turns that around. A field with one side of
+/// 0 is fitted by the other; where [field] is (0, 0) or [screen] has no width or no height, the result is no place.
+export positional fn fitted(p: float32x2, field: float32x2, screen: float32x2) -> float32x4 {
+  return (p * min(screen.x / field.x, screen.y / field.y) * 2 / screen, 0, 1)
+}
+
+example {
+  fitted((16, 9), (32, 18), (320, 180)) == (1, 1, 0, 1)
+  fitted((-16, -9), (32, 18), (640, 360)) == (-1, -1, 0, 1)
+  // In a window that is too high there is room above and below, and in one that is too wide beside it.
+  fitted((16, 9), (32, 18), (320, 360)) == (1, 0.5, 0, 1)
+  fitted((16, 9), (32, 18), (640, 180)) == (0.5, 1, 0, 1)
 }

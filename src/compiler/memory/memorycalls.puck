@@ -17,6 +17,7 @@ module MemoryCalls
 import Arenas
 import Meanings
 import MemoryStates
+import Views
 
 /// What a step does.
 export enum Does: u8 {
@@ -80,12 +81,7 @@ export positional fn apply(w: &MemoryStates.World, s: &MemoryStates.State, steps
   let ends = stack([Ends; most_answers])
   for k in 0..most_answers { MemoryStates.begin(&ends[k].state, &s.room.from) }
   walk(&w, &s, steps, 0, &given, stack([u32?; most_marks]), ends, 0)
-  var any = false
-  for k in 0..most_answers {
-    if not ends[k].any { continue }
-    if any { let _ = MemoryStates.join(&s, &ends[k].state) } else { MemoryStates.fork(&ends[k].state, &s) }
-    any = true
-  }
+  gather(ends, &s)
 }
 
 /// Walks [steps] as [apply] does, and has [s] be what holds behind the call where the function gave the answer [answer]
@@ -106,6 +102,16 @@ export positional fn apply_told(
   if not ends[answer].any { return false }
   MemoryStates.fork(&ends[answer].state, &s)
   return true
+}
+
+// Has [s] be what holds on any of the ways that came to an end of [ends], and leaves it as it is where none did.
+positional fn gather(ends: &[Ends; most_answers], s: &MemoryStates.State) {
+  var any = false
+  for k in 0..most_answers {
+    if not ends[k].any { continue }
+    if any { let _ = MemoryStates.join(&s, &ends[k].state) } else { MemoryStates.fork(&ends[k].state, &s) }
+    any = true
+  }
 }
 
 // Has the way with the state [s] end with the answer [answer].
@@ -137,7 +143,7 @@ positional fn walk(
       MemoryStates.begin(&way, &s.room.from)
       MemoryStates.fork(&s, &way)
       let own = stack([u32?; most_marks])
-      for k in 0..most_marks { own[k] = marks[k] }
+      Views.copy_items(to = own, from = marks)
       walk(&w, &way, steps, instead, &given, own, &ends, inside)
     }
     let holder = given.holders[one.holder] else 0
@@ -174,12 +180,7 @@ positional fn walk(
         for k in 0..most_answers { MemoryStates.begin(&behind[k].state, &s.room.from) }
         // A block has marks of its own, and what it takes is told from what the function takes.
         walk(&w, &s, block, 0, &given, stack([u32?; most_marks]), behind, sat(inside + 1 + one.block))
-        var any = false
-        for k in 0..most_answers {
-          if not behind[k].any { continue }
-          if any { let _ = MemoryStates.join(&s, &behind[k].state) } else { MemoryStates.fork(&behind[k].state, &s) }
-          any = true
-        }
+        gather(behind, &s)
       }
       returns {
         arrive(&ends, &s, one.answer)

@@ -10,7 +10,6 @@
 /// writes in another way all the same, its own one takes the place of the one here, with the same files. Another Git
 /// that gets the branch sees no difference.
 module GitHubPushes
-import Base64
 import Git
 import GitCheckouts
 import GitHistory
@@ -22,7 +21,6 @@ import GitObjects
 import GitRefs
 import GitTroubles
 import GitWorktrees
-import Growable
 import Instants
 import Jobs
 import JsonSupplies
@@ -77,12 +75,12 @@ export positional fn run(
       let can_go = has_parents(&r, id, ways.used(), &names, &why) else { return false }
       if not can_go { continue }
       let there = p.send_commit(&r, &g, &j, id, &names, &known, &from, &why) else { return false }
-      let _ = r.room.grow((more) { Growable.put(into = &names, key = id, value = there, from = &more) })
+      r.room.put_key(&names, id, there)
       sat(p.commits += 1)
     }
-    if p.commits == before { return no_memory(&why) }
+    if p.commits == before { return GitTroubles.no_memory(&why) }
   }
-  if r.room.short or not r.store.flush(&why) { return why.kind == .none and no_memory(&why) }
+  if r.room.short or not r.store.flush(&why) { return why.kind == .none and GitTroubles.no_memory(&why) }
   p.tip = names.get(head.id) else head.id
   if p.tip != head.id {
     let own = GitRefs.Change(name = head.name, before = head.id, after = p.tip)
@@ -141,13 +139,7 @@ positional fn new_ones(
     why = trouble
     return false
   }
-  return not r.room.short or no_memory(&why)
-}
-
-positional fn no_memory(why: &GitTroubles.Trouble) -> bool { return GitTroubles.refuse(&why, .no_memory, "", "") }
-
-positional fn digits(room: &Supplies.Supply, id: GitIds.Id) -> [u8] {
-  return room.copy(GitIds.digits(id, .sha1, stack([u8; GitIds.most_digits])))
+  return not r.room.short or GitTroubles.no_memory(&why)
 }
 
 // ---- Commits
@@ -185,14 +177,14 @@ positional fn send_commit(
   let parents = stack(Lists.List([u8]))
   for i in 0..c.parents {
     let parent = c.parent(i)
-    r.room.push(&parents, digits(&r.room, names.get(parent) else parent))
+    r.room.push(&parents, GitIds.digits_in(&r.room, names.get(parent) else parent, .sha1))
   }
   let other = if c.parents > 1 then c.parent(1) else c.parent(0)
   if not p.send_tree(&r, &g, &j, c.parent(0), other, c.tree, &known, &from, &why) { return none }
   let body = JsonSupplies.text_of(
     value = Commit(
       message = c.message,
-      tree = digits(&r.room, c.tree),
+      tree = GitIds.digits_in(&r.room, c.tree, .sha1),
       parents = parents.used(),
       author = person_of(&r.room, c.author),
       committer = person_of(&r.room, c.committer),
@@ -305,7 +297,7 @@ positional fn send_tree(
     if not c.read_tree(&w, &r, merged, false, &more, &why) { return false }
   }
   for list in stack([was.used(), more.used()]) {
-    for one in list { note(&r.room, &known, one.id) }
+    for one in list { r.room.put_key(&known, one.id, true) }
   }
   let rows = stack(Rows)
   var at: u32 = 0
@@ -326,8 +318,14 @@ positional fn send_tree(
     }
     if not p.put_file(&r, &g, &j, &rows, a, &known, &why) { return false }
   }
-  let body = j.room.joined(["{\"base_tree\":\"", digits(&j.room, base), "\",\"tree\":[", rows.text.used(), "]}"])
-  if j.room.short { return no_memory(&why) }
+  let body = j.room.joined([
+    "{\"base_tree\":\"",
+    GitIds.digits_in(&j.room, base, .sha1),
+    "\",\"tree\":[",
+    rows.text.used(),
+    "]}"
+  ])
+  if j.room.short { return GitTroubles.no_memory(&why) }
   if not g.send(&j, "POST", p.path(&j, "/git/trees"), body, false) {
     return g.refuse(&j, &why, "GitHub did not take the files")
   }
@@ -336,36 +334,26 @@ positional fn send_tree(
       or GitTroubles.refuse_id(&why, .server, "GitHub made other folders of the files than are here:", there)
 }
 
-positional fn note(room: &Supplies.Supply, known: &Maps.Map(GitIds.Id, bool), id: GitIds.Id) {
-  let _ = room.grow((from) { Growable.put(into = &known, key = id, value = true, from = &from) })
-}
-
 positional fn tree_of(r: &Git.Repository, commit: GitIds.Id, why: &GitTroubles.Trouble) -> GitIds.Id? {
   let text = stack(Lists.List(u8))
   let c = stack(GitObjects.Commit)
-  if not r.store.read_as(commit, .commit, &text, &r.room, &why) { return none }
-  if c.parse(text.used(), .sha1) { return c.tree }
-  let _ = GitTroubles.refuse_id(&why, .damaged, "this is no commit:", commit)
-  return none
-}
-
-positional fn quoted(j: &Jobs.Job, text: [u8]) -> [u8] {
-  return JsonSupplies.text_of(value = text, indent = 0, more = &j.room) else "\"\""
+  if not r.store.read_commit(commit, &c, &text, &r.room, &why) { return none }
+  return c.tree
 }
 
 positional fn put_row(j: &Jobs.Job, rows: &Rows, one: GitCheckouts.File, how: Carry, text: [u8]) {
   if rows.text.count != 0 { j.room.push(&rows.text, ',') }
   let parts = stack([
     "{\"path\":",
-    quoted(&j, one.path),
+    GitHubRest.quoted(&j, one.path),
     ",\"mode\":\"",
     word_of(one.mode),
     if one.mode == .module then "\",\"type\":\"commit\"," else "\",\"type\":\"blob\",",
     if how == .along then "\"content\":" else "\"sha\":",
-    if how == .away then "null" else quoted(&j, text),
+    if how == .away then "null" else GitHubRest.quoted(&j, text),
     "}"
   ])
-  for part in parts { j.room.push_all(&rows.text, part) }
+  j.room.push_parts(&rows.text, parts)
 }
 
 // Puts the file [one] behind [rows]: by its name if GitHub has it, with its text, or by its name behind a request that
@@ -380,7 +368,7 @@ positional fn put_file(
   known: &Maps.Map(GitIds.Id, bool),
   why: &GitTroubles.Trouble,
 ) -> bool {
-  let name = digits(&j.room, one.id)
+  let name = GitIds.digits_in(&j.room, one.id, .sha1)
   if one.mode == .module or known.contains(one.id) {
     put_row(&j, &rows, one, .named, name)
     return true
@@ -392,20 +380,19 @@ positional fn put_file(
   if is_text and count <= most_along and rows.along <= most_along_all {
     rows.along = sat(rows.along + count)
     put_row(&j, &rows, one, .along, text.used())
-    note(&r.room, &known, one.id)
-    return not j.room.short or no_memory(&why)
+    r.room.put_key(&known, one.id, true)
+    return not j.room.short or GitTroubles.no_memory(&why)
   }
-  let to: &[u8] = j.room.zeros(Base64.encoded_length(text.count, .plain))
-  let coded = Base64.encode(bytes = text.used(), to = &to, form = .plain) else { return no_memory(&why) }
+  let coded = j.room.base64(text.used(), .plain)
   let body = j.room.joined(["{\"encoding\":\"base64\",\"content\":\"", coded, "\"}"])
-  if j.room.short { return no_memory(&why) }
+  if j.room.short { return GitTroubles.no_memory(&why) }
   if not g.send(&j, "POST", p.path(&j, "/git/blobs"), body, false) {
     return g.refuse(&j, &why, "GitHub did not take a file")
   }
   if (GitIds.parse(g.said.text_of("sha") else "", .sha1) else GitIds.Id()).number != one.id.number {
     return GitTroubles.refuse(&why, .server, "GitHub got other bytes of a file than were sent", one.path)
   }
-  note(&r.room, &known, one.id)
+  r.room.put_key(&known, one.id, true)
   put_row(&j, &rows, one, .named, name)
   return true
 }
@@ -419,9 +406,9 @@ positional fn move_branch(
   j: &Jobs.Job,
   why: &GitTroubles.Trouble,
 ) -> bool {
-  let name = digits(&j.room, p.tip)
+  let name = GitIds.digits_in(&j.room, p.tip, .sha1)
   let full = j.room.joined(["refs/heads/", p.branch])
-  let text = quoted(&j, full)
+  let text = GitHubRest.quoted(&j, full)
   let is_done = if p.is_new
       then g.send(
         &j,

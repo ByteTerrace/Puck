@@ -11,7 +11,6 @@ import Lists
 import Naming
 import Operators
 import People
-import Settling
 import Stirring
 import Types
 import Writing
@@ -204,7 +203,7 @@ export positional fn target_of(c: &Writing.Writer, node: u32) -> Target depth 12
   if c.s.kind(node) != .Select { return Target() }
   let base = target_of(&c, c.s.first(node))
   if base.is_there { c.s.note(c.s.first(node), base.type) }
-  return member_of(&c, base, c.s.tree.tokens.text(Settling.last_token(&c, node)), node)
+  return member_of(&c, base, Naming.last_name(&c.s, node), node)
 }
 
 /// What stands between the halves of an assignment with an `else`.

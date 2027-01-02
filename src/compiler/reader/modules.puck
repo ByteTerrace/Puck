@@ -304,11 +304,8 @@ export positional fn place(inputs: &[Input], names: [[u8]]) {
   for k in 0..length(inputs) {
     let number = inputs[k].is_number
     let name = names[k] else { break }
-    var before: u32 = 0
-    for n in 0..min(length(inputs), length(names)) {
-      if inputs[n].is_number == number and Views.is_less(a = names[n], b = name) { wrap(before += 1) }
-    }
-    inputs[k].place = before
+    inputs[k].place = count(for n in 0..min(length(inputs), length(names)) where inputs[n].is_number == number
+        and Views.is_less(a = names[n], b = name))
   }
 }
 

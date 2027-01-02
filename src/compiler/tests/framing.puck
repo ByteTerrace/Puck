@@ -1,6 +1,7 @@
 /// An input as it lies in the frame that a test's function takes it from, and back.
 module Framing
 import Arenas
+import Bits
 import Domains
 import Emptied
 import Kinds
@@ -81,10 +82,9 @@ example {
 positional fn read_number(frame: [u8], at: u32, kind: Kinds.Kind) -> u256 {
   let bytes = kind.bytes()
   let made = Views.read_number(frame, at, bytes, 0u256)
-  // The sign goes on in the higher bits. A full word has none to fill.
+  // The sign goes on in the higher bits.
   let has_sign = kind.is_signed() or kind == .fixed64 or kind == .fixed32 or kind == .snorm16
-  let top = 8 * bytes
-  if has_sign and top > 0 and top < 256 and (made >> (top - 1)) & 1 != 0 { return made | (~0u256 << top) }
+  if has_sign and bytes > 0 { return wrap(u256(Bits.signed(made, 8 * bytes))) }
   return made
 }
 

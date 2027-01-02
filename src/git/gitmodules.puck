@@ -123,12 +123,9 @@ positional fn has_host(rest: [u8]) -> bool {
 
 // Whether there is an end of a line in [url], also one that is written as `%0a`: it would end what a program is told.
 positional fn has_newline(url: [u8]) -> bool {
-  for i in 0..length(url) {
-    if url[i] == '\n' or url[i] == '\r' { return true }
-    let own = url[i..i + 3] else "   "
-    if Texts.is_same_word(a = own, b = "%0a") or Texts.is_same_word(a = own, b = "%0d") { return true }
-  }
-  return false
+  return any(for c in url { c == '\n' or c == '\r' })
+      or Texts.find_any_case(text = url, part = "%0a") != none
+      or Texts.find_any_case(text = url, part = "%0d") != none
 }
 
 /// Returns whether [text] may be a file `.gitattributes`: whether none of its lines is longer than Git takes. Older

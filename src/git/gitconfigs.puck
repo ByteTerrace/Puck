@@ -286,8 +286,9 @@ positional fn follow(c: &Config, own: Setting, path: [u8], why: &GitTroubles.Tro
   if c.is_alone { return true }
   if own.name != "include.path" {
     let r = stack(Texts.Cursor(rest = own.name))
-    if not r.consume_prefix("includeif.") or not Texts.ends_with(text = r.rest, end = ".path") { return true }
-    let holds = c.holds(r.rest[0..sat(length(r.rest) - 5)], GitFiles.folder_of(path))
+    if not r.consume_prefix("includeif.") { return true }
+    let condition = Texts.without_end(text = r.rest, end = ".path") else { return true }
+    let holds = c.holds(condition, GitFiles.folder_of(path))
     if c.hard != "" { return GitTroubles.refuse(&why, .too_large, "this condition takes too long to follow", c.hard) }
     if not holds { return true }
   }

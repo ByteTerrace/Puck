@@ -100,7 +100,7 @@ export positional fn tail_pin(r: Rig) -> fixed64x2 {
 
 /// A displacement in the axes of a car, turned onto the map.
 export positional fn out(right: Tx2, p: Tx2) -> Tx2 where T in fixed64, float32 {
-  return right * p.x + (-right.y, right.x) * p.y
+  return right * p.x + Vectors.quarter_turn(v = right) * p.y
 }
 
 /// A displacement on the map in a car's axes.
@@ -400,7 +400,7 @@ export positional fn drive(r: &Rig, gas: fixed64, steering: fixed64, brake: bool
   r.caught = false
   r.blocked = false
   let mass: fixed64 = 1 + fixed64(r.count - 1) * mass_per_car
-  r.steer = clamp(r.steer + clamp(steering - r.steer, -steer_rate, steer_rate))
+  r.steer = clamp(Vectors.approach(from = r.steer, to = steering, by = steer_rate))
   let was = r.speed
   let grade = -r.units[0].ride.target.z
   let climb = grade * gas

@@ -44,16 +44,6 @@ positional fn part(o: &Ours, node: u32, after: u32) -> u32 {
   return if at < o.next(node) then at else 0
 }
 
-// The first part of [node] of the kind [wanted], or 0.
-positional fn child(o: &Ours, node: u32, wanted: Grammar.SyntaxKind) -> u32 {
-  var at = o.part(node, node)
-  while at != 0 bound greatest(u32) {
-    if o.kind(at) == wanted { return at }
-    at = o.part(node, at)
-  }
-  return 0
-}
-
 positional fn last(o: &Ours, node: u32) -> u32 {
   var found = node
   var at = o.part(node, node)
@@ -64,32 +54,16 @@ positional fn last(o: &Ours, node: u32) -> u32 {
   return found
 }
 
-// The text of a node from its first token to its last.
-positional fn text(o: &Ours, node: u32) -> [u8] {
-  let one = o.parsed.tree.node(node)
-  if one.end <= one.first { return "" }
-  let from = o.parsed.tree.tokens.token(one.first).start
-  return o.source[from..o.parsed.tree.tokens.token(one.end - 1).end] else ""
-}
-
-// The token [nth] of [node] itself that is a name.
-positional fn word(o: &Ours, node: u32, nth: u32) -> [u8] {
-  let at = o.parsed.tree.own_token_of(id = node, kind = .Name, nth = nth) else { return "" }
-  return o.parsed.tree.tokens.text(at)
-}
-
 // The text that [node] itself has in quotes. Our code ends some with a NUL for C.
 positional fn quoted(o: &Ours, node: u32) -> [u8] {
   let at = o.parsed.tree.own_token_of(id = node, kind = .String, nth = 0) else { return "" }
-  let whole = o.parsed.tree.tokens.value(at)
-  let end = first_position(for c in whole where c == 0) else { return whole }
-  return whole[0..end]
+  return Texts.nth_part(o.parsed.tree.tokens.value(at), 0, 0)
 }
 
 // The name that a function, a struct or another item declares: the first word behind those that say what it is.
 positional fn declared(o: &Ours, node: u32) -> [u8] {
   for nth in 0..8 {
-    let one = o.word(node, nth)
+    let one = o.parsed.tree.own_name(node, nth)
     if one == "" { return "" }
     if one != "export" and one != "positional" and one != "fn" and one != "struct" and one != "enum" { return one }
   }
@@ -97,8 +71,7 @@ positional fn declared(o: &Ours, node: u32) -> [u8] {
 }
 
 positional fn line(o: &Ours, node: u32) -> u32 {
-  let first = o.parsed.tree.node(node).first
-  return Texts.line_of(o.source, o.parsed.tree.tokens.token(first).start)
+  return Texts.line_of(o.source, o.parsed.tree.start(node))
 }
 
 /// Reads the file [path] of the folder [home]. Returns `false` once it said why it cannot.
@@ -111,8 +84,8 @@ export positional fn read(m: &Program.Program, home: [u8], path: [u8], o: &Ours)
     return false
   }
   let is_read = Grammar.read(source = o.source, to = &o.parsed, from = &m.room.from)
-  let module = o.child(0, .Module)
-  if not is_read or o.parsed.book.mistakes.count != 0 or module == 0 {
+  let module = o.parsed.tree.child(0, .Module)
+  if not is_read or o.parsed.book.mistakes.count != 0 or module == Grammar.nowhere {
     Models.told(&m, ["`", path, "` holds no module that can be read"])
     return false
   }
@@ -124,7 +97,7 @@ export positional fn read(m: &Program.Program, home: [u8], path: [u8], o: &Ours)
   item = o.part(module, module)
   while item != 0 bound greatest(u32) {
     let block = if o.kind(item) == .Unsafe then o.part(item, item) else item
-    if o.kind(block) == .Foreign and o.word(block, 1) != "puck" {
+    if o.kind(block) == .Foreign and o.parsed.tree.own_name(block, 1) != "puck" {
       let library = o.quoted(block)
       var one = o.part(block, block)
       while one != 0 bound greatest(u32) {
@@ -151,7 +124,7 @@ export positional fn read(m: &Program.Program, home: [u8], path: [u8], o: &Ours)
 positional fn gather(m: &Program.Program, o: &Ours, item: u32, within: [u8]) {
   for node in item..o.next(item) {
     if o.kind(node) == .Let and o.part(node, node) != 0 {
-      let name = o.word(node, 1)
+      let name = o.parsed.tree.own_name(node, 1)
       if name != "" { m.room.push(&o.given, Given(within = within, name = name, value = o.last(node))) }
     }
     if o.kind(node) == .Assign {
@@ -167,39 +140,38 @@ positional fn gather(m: &Program.Program, o: &Ours, item: u32, within: [u8]) {
 
 // The name of a local value or a member, or an empty text for anything else.
 positional fn key(o: &Ours, node: u32) -> [u8] {
-  if o.kind(node) == .Name { return o.text(node) }
+  if o.kind(node) == .Name { return o.parsed.tree.text_of(node) }
   if o.kind(node) != .Select { return "" }
-  let whole = o.text(node)
-  var from: u64 = 0
-  for i in 0..length(whole) { if whole[i] == '.' { from = i + 1 } }
-  return whole[from..]
+  return Texts.last_part(o.parsed.tree.text_of(node), '.')
 }
 
 positional fn add(m: &Program.Program, o: &Ours, module: u32, node: u32, library: [u8]) -> bool {
   let name = o.declared(node)
   let all = stack(Lists.List(Models.Parameter))
-  let parameters = o.child(node, .Parameters)
-  var one = if parameters == 0 then 0 else o.part(parameters, parameters)
+  let parameters = o.parsed.tree.child(node, .Parameters)
+  var one = if parameters == Grammar.nowhere then 0 else o.part(parameters, parameters)
   while one != 0 bound greatest(u32) {
     if o.kind(one) == .Parameter {
       let type = o.part(one, one)
       if type == 0 { return false }
-      let own = scalar(&m, o.text(type)) else { return false }
-      m.room.push(&all, Models.Parameter(name = o.word(one, 0), type = own))
+      let own = scalar(&m, o.parsed.tree.text_of(type)) else { return false }
+      m.room.push(&all, Models.Parameter(name = o.parsed.tree.own_name(one, 0), type = own))
     }
     one = o.part(parameters, one)
   }
   var result = Models.Kind()
-  let type = if o.child(node, .NamedType) != 0 then o.child(node, .NamedType) else o.child(node, .RangedType)
-  if type != 0 { result = scalar(&m, o.text(type)) else { return false } }
-  let called = o.child(node, .Block) != 0
+  let named = o.parsed.tree.child(node, .NamedType)
+  let type = if named != Grammar.nowhere then named else o.parsed.tree.child(node, .RangedType)
+  if type != Grammar.nowhere { result = scalar(&m, o.parsed.tree.text_of(type)) else { return false } }
+  let called = o.parsed.tree.child(node, .Block) != Grammar.nowhere
   let real = stack(Lists.List(Sought))
   let renamed = o.quoted(node)
   if library != "" and not called {
     m.room.push(&real, Sought(name = if renamed == "" then name else renamed, library = library))
   }
   if library == "" and not called { look_up(&m, &o, module, name, &real) }
-  let is_open = parameters != 0 and o.parsed.tree.own_token_of(id = parameters, kind = .Ellipsis, nth = 0) != none
+  let is_open = parameters != Grammar.nowhere
+      and o.parsed.tree.own_token_of(id = parameters, kind = .Ellipsis, nth = 0) != none
   m.room.push(
     &o.functions,
     Function(
@@ -237,9 +209,9 @@ positional fn look_up(m: &Program.Program, o: &Ours, module: u32, function: [u8]
   while item != 0 bound greatest(u32) {
     let within = if o.kind(item) == .Function then o.declared(item) else ""
     for node in item..o.next(item) {
-      if o.kind(node) != .Invoke or o.text(o.part(node, node)) != function { continue }
-      let arguments = o.child(node, .Arguments)
-      let first = if arguments == 0 then 0 else o.part(arguments, arguments)
+      if o.kind(node) != .Invoke or o.parsed.tree.text_of(o.part(node, node)) != function { continue }
+      let arguments = o.parsed.tree.child(node, .Arguments)
+      let first = if arguments == Grammar.nowhere then 0 else o.part(arguments, arguments)
       if first != 0 { follow(&m, &o, module, o.last(first), within, &to) }
     }
     item = o.part(module, item)
@@ -259,7 +231,7 @@ positional fn follow(m: &Program.Program, o: &Ours, module: u32, value: u32, wit
     if o.kind(step.value) == .Invoke {
       let one = stack(Sought)
       o.texts(step.value, &one)
-      let callee = o.text(o.part(step.value, step.value))
+      let callee = o.parsed.tree.text_of(o.part(step.value, step.value))
       var item = o.part(module, module)
       while item != 0 bound greatest(u32) {
         if o.kind(item) == .Function and o.declared(item) == callee { o.texts(item, &one) }
@@ -286,7 +258,7 @@ positional fn texts(o: &Ours, node: u32, to: &Sought) {
   for one in node..o.next(node) {
     if o.kind(one) != .Text { continue }
     let text = o.quoted(one)
-    let is_file = Texts.find(text = text, part = ".dll") != none or Texts.find(text = text, part = ".so") != none
+    let is_file = Texts.contains(text = text, part = ".dll") or Texts.contains(text = text, part = ".so")
     if is_file and to.library == "" { to.library = text }
     if not is_file and to.name == "" { to.name = text }
   }
@@ -305,7 +277,7 @@ export positional fn structure(
   name: [u8],
   to: &Lists.List(Member),
 ) -> Size depth 16 bound 4096 {
-  let module = o.child(0, .Module)
+  let module = o.parsed.tree.child(0, .Module)
   var made = Size()
   var item = o.part(module, module)
   while item != 0 bound greatest(u32) {
@@ -322,7 +294,7 @@ export positional fn structure(
         for _ in 0..8 {
           if o.kind(type) == .ArrayType {
             let inner = o.part(type, type)
-            let count = Texts.parse_u64(text = o.text(o.part(type, inner))) else 0
+            let count = Texts.parse_u64(text = o.parsed.tree.text_of(o.part(type, inner))) else 0
             times = u32(min(u64(times) * min(count, 1 << 20), 1 << 20))
             type = inner
           } else if o.kind(type) == .RangedType {
@@ -331,16 +303,16 @@ export positional fn structure(
             break
           }
         }
-        let bytes = number_bytes(o.text(type))
+        let bytes = number_bytes(o.parsed.tree.text_of(type))
         let inner = stack(Lists.List(Member))
         let own = if bytes != 0 then Size(bytes = bytes, align = min(bytes, 8))
-            else structure(&m, &o, o.text(type), &inner)
-        let offset = rounded(made.bytes, own.align)
+            else structure(&m, &o, o.parsed.tree.text_of(type), &inner)
+        let offset = Integers.align_up_sat(x = made.bytes, to = own.align)
         let all = sat(own.bytes * times)
         m.room.push(
           &to,
           Member(
-            name = o.word(one, 0),
+            name = o.parsed.tree.own_name(one, 0),
             offset = offset,
             bytes = all,
             whole = bytes != 0 and o.kind(o.part(one, one)) != .ArrayType,
@@ -351,15 +323,10 @@ export positional fn structure(
       }
       one = o.part(item, one)
     }
-    made.bytes = rounded(made.bytes, made.align)
+    made.bytes = Integers.align_up_sat(x = made.bytes, to = made.align)
     return made
   }
   return made
-}
-
-/// [n] rounded up to a multiple of [to], or the greatest number if none is left.
-export positional fn rounded(n: u32, to: u32) -> u32 {
-  return Integers.align_up(x = n, to = max(to, 1)) else greatest(u32)
 }
 
 positional fn number_bytes(type: [u8]) -> u32 {

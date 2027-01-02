@@ -69,38 +69,38 @@ export positional fn step(live: &Live) -> u32 {
   let handed: [u8] = told.value[0..told.many] else ""
 
   if told.act == .hear {
-    let name = LivePages.piece(handed, 0) else ""
+    let name = LivePages.text_of(handed, 0)
     var is_known = false
     if name == "worlds" {
       is_known = true
-      Panel.hear_worlds(model = &live.model, all = LivePages.piece(handed, 1) else "")
+      Panel.hear_worlds(model = &live.model, all = LivePages.text_of(handed, 1))
     }
     if name == "world" {
       is_known = true
-      Panel.hear_world(model = &live.model, name = LivePages.piece(handed, 1) else "")
+      Panel.hear_world(model = &live.model, name = LivePages.text_of(handed, 1))
     }
     if name == "files" {
       is_known = true
-      Panel.hear_files(model = &live.model, all = LivePages.piece(handed, 1) else "")
+      Panel.hear_files(model = &live.model, all = LivePages.text_of(handed, 1))
     }
     if name == "file" {
       is_known = true
-      Panel.hear_file(model = &live.model, name = LivePages.piece(handed, 1) else "")
+      Panel.hear_file(model = &live.model, name = LivePages.text_of(handed, 1))
     }
     if name == "data" {
       is_known = true
-      Panel.hear_data(model = &live.model, has = (LivePages.piece(handed, 1) else "") == "true")
+      Panel.hear_data(model = &live.model, has = LivePages.text_of(handed, 1) == "true")
     }
     if name == "frames" {
       is_known = true
-      Panel.hear_frames(model = &live.model, text = LivePages.piece(handed, 1) else "")
+      Panel.hear_frames(model = &live.model, text = LivePages.text_of(handed, 1))
     }
     if name == "line" {
       is_known = true
       Panel.hear_line(
         model = &live.model,
-        kind = clamp(Texts.parse_u64(text = LivePages.piece(handed, 1) else "") else 0),
-        text = LivePages.piece(handed, 2) else "",
+        kind = clamp(Texts.parse_u64(text = LivePages.text_of(handed, 1)) else 0),
+        text = LivePages.text_of(handed, 2),
       )
     }
     if name == "alone" {
@@ -111,18 +111,14 @@ export positional fn step(live: &Live) -> u32 {
       is_known = true
       Panel.hear_ask(
         model = &live.model,
-        text = LivePages.piece(handed, 1) else "",
-        yes = LivePages.piece(handed, 2) else "",
-        no = LivePages.piece(handed, 3) else "",
+        text = LivePages.text_of(handed, 1),
+        yes = LivePages.text_of(handed, 2),
+        no = LivePages.text_of(handed, 3),
       )
     }
     if name == "field" {
       is_known = true
-      Panel.hear_field(
-        model = &live.model,
-        name = LivePages.piece(handed, 1) else "",
-        words = LivePages.piece(handed, 2) else "",
-      )
+      Panel.hear_field(model = &live.model, name = LivePages.text_of(handed, 1), words = LivePages.text_of(handed, 2))
     }
     if not is_known { return 0 }
   }

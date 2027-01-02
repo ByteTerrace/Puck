@@ -7,7 +7,7 @@
 module Made
 import Core
 import Edges
-import Growable
+import Integers
 import Lists
 import Maps
 import Modules
@@ -85,22 +85,12 @@ export positional fn begin(j: &Joined, c: &Writing.Writer) {
   j.base = base(&c.s.m)
   for k in 0..c.s.m.constants.count {
     let own = c.s.m.constants.get(k) else { break }
-    if own.there != nowhere { put(&c, &j.constants, key(own.home, own.there), k) }
+    if own.there != nowhere { c.s.kept.put_key(&j.constants, Integers.u64_of(high = own.home, low = own.there), k) }
   }
   for k in 0..min(length(c.s.others), 1 << 30) {
     let one = &c.s.others[k] else { break }
-    put_home(&c, &j, if one.own == 0 then one.name else one.own, sat(u32(k)))
+    c.s.kept.put_key(&j.homes, if one.own == 0 then one.name else one.own, sat(u32(k)))
   }
-}
-
-positional fn key(home: u32, there: u32) -> u64 { return (u64(home) << 32) | there }
-
-positional fn put(c: &Writing.Writer, to: &Maps.Map(u64, u32), of: u64, value: u32) {
-  if not Growable.put(into = &to, key = of, value = value, from = &c.s.kept.from) { c.s.kept.mark_short() }
-}
-
-positional fn put_home(c: &Writing.Writer, j: &Joined, name: u32, value: u32) {
-  if not Growable.put(into = &j.homes, key = name, value = value, from = &c.s.kept.from) { c.s.kept.mark_short() }
 }
 
 /// Puts what [made] has behind the rows of the module of [c].
@@ -155,7 +145,7 @@ positional fn constants(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32])
     var own = made.constants[k] else { continue }
     let is_brought = own.there != nowhere
     if is_brought {
-      if let had = j.constants.get(key(own.home, own.there)) {
+      if let had = j.constants.get(Integers.u64_of(high = own.home, low = own.there)) {
         to[k] = had else { continue }
         continue
       }
@@ -169,7 +159,7 @@ positional fn constants(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32])
     }
     let row = c.s.kept.put(&c.s.m.constants, own)
     to[k] = row else { continue }
-    if is_brought { put(&c, &j.constants, key(own.home, own.there), row) }
+    if is_brought { c.s.kept.put_key(&j.constants, Integers.u64_of(high = own.home, low = own.there), row) }
   }
 }
 
@@ -179,7 +169,7 @@ positional fn brought(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
   for k in 0..length(made.functions) {
     let own = made.functions[k] else { continue }
     let home = j.homes.get(own.home) else nowhere
-    if let row = c.brought.get(key(home, own.there)) {
+    if let row = c.brought.get(Integers.u64_of(high = home, low = own.there)) {
       to[k] = row else { continue }
       had[k] = true else { continue }
       continue
@@ -198,7 +188,7 @@ positional fn brought(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
     row.ends = moved(&c, &c.s.m.ends, made.ends, own.ends, j.base.ends)
     let number = c.s.kept.put(&c.s.m.functions, row)
     to[k] = number else { continue }
-    put(&c, &c.brought, key(home, own.there), number)
+    c.s.kept.put_key(&c.brought, Integers.u64_of(high = home, low = own.there), number)
   }
   // A version names others that came along.
   for k in 0..length(made.functions) {
@@ -208,6 +198,7 @@ positional fn brought(c: &Writing.Writer, j: &Joined, made: &Made, to: &[u32]) {
     if let row = &c.s.m.functions.used()[at] {
       row.first = function_of(&j, row.first, to)
       row.next = function_of(&j, row.next, to)
+      row.twin = function_of(&j, row.twin, to)
       row.whole = function_of(&j, row.whole, to)
     }
   }

@@ -83,7 +83,7 @@ struct Shown {
   told: Told
   is_open: bool
   live: {Name}Steps.Live
-  value: Gestures.Value
+  value: Parts.Written(65536)
   touched: Drawings.Touched
   moods: Drawings.Moods
   way: [u32; Parts.deepest]
@@ -191,7 +191,7 @@ fn draw_frame(s: &Shown, screen: &Screens.Screen) -> u32 {
     let many = screen.way_of(part % parts, &s.way)
     unsafe { pick(way = address(s.way), count = many) }
   }
-%live:  if let event = done.event { {Name}Steps.happen(&s.live, event, Gestures.text_of(&s.value)) }
+%live:  if let event = done.event { {Name}Steps.happen(&s.live, event, s.value.shown()) }
   let was_used = done.is_changed or done.event != none
   if done.is_changed { show(s = &s, ui = &ui, screen = &screen, window = window) }
   if s.touched.focused != had and s.touched.focused != 0 {

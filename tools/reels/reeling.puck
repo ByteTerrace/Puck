@@ -17,6 +17,7 @@ import Supplies
 import SystemErrors
 import Texts
 import Views
+import Bits
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
@@ -239,8 +240,7 @@ positional fn read_sources(w: &Work, home: [u8]) -> bool {
     let lines = stack(Texts.Cursor(rest = text))
     while lines.rest != "" bound Views.most {
       let line = lines.read_part('\n')
-      let is_raw = Texts.starts_with(text = line, front = "raw ")
-      let bare: [u8] = if is_raw then (line[4..] else "") else line
+      let bare: [u8] = Texts.without_start(text = line, front = "raw ") else line
       let kind = Texts.nth_part(bare, ' ', 0)
       let name = Texts.nth_part(bare, ' ', 1)
       if own.name == "" and (kind == "module" or kind == "interface") { own.name = name }
@@ -483,7 +483,7 @@ positional fn text(w: &Work, text: [u8]) -> u32 {
 
 positional fn step(v: fixed64) -> u32 { return sat(round(max(v, 0) * Reels.steps)) }
 
-positional fn pair(x: fixed64, y: fixed64) -> u32 { return (step(x) & 0xFFFF) | wrap(step(y) << 16) }
+positional fn pair(x: fixed64, y: fixed64) -> u32 { return Bits.halves(low = step(x), high = step(y)) }
 
 positional fn put_place(w: &Work, to: Reels.Section, r: Rect) {
   put(&w, to, pair(r.x, r.y))
@@ -585,19 +585,13 @@ positional fn write_holds(w: &Work) {
         if is_single(one.kind) {
           put_hold(&w, .function, stage, base(one.name), function_at(&w, one.name) else 0)
         } else if one.kind == .file {
-          put_hold(&w, .phase, stage + 1, last_part(one.name), 0)
+          put_hold(&w, .phase, stage + 1, Texts.last_part(one.name, '/'), 0)
         } else {
           put_hold(&w, .module, stage, one.name, module_at(&w, one.name) else 0)
         }
       }
     }
   }
-}
-
-positional fn last_part(path: [u8]) -> [u8] {
-  var at: u64 = 0
-  for i in 0..length(path) { if path[i] == '/' { at = i + 1 } }
-  return path[at..]
 }
 
 // A phase has its stage plus one, or 0 for none.
@@ -818,8 +812,7 @@ positional fn tenths(time: i64 in 0..=longest) -> u32 { return u32((time * 10 + 
 
 // A time in seconds with one place behind the point.
 positional fn in_seconds(w: &Work, time: i64 in 0..=longest) -> [u8] {
-  let all = tenths(time)
-  return w.p.room.joined([w.p.room.decimal(all / 10), ".", w.p.room.decimal(all % 10), " s"])
+  return w.p.room.joined([Texts.decimal_steps(tenths(time), 1, stack([u8; Texts.longest_number])), " s"])
 }
 
 positional fn write_words(w: &Work, bytes: u64) {

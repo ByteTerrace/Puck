@@ -339,7 +339,7 @@ positional fn lane_there(c: &Writing.Writer, node: u32) -> Lane? {
   let found = expression(&c, base, 0)
   if found.is != .place or not found.writes { return none }
   if not is_element {
-    let nth = Assignments.lane_of_name(c.s.tree.tokens.text(Settling.last_token(&c, node)))
+    let nth = Assignments.lane_of_name(Naming.last_name(&c.s, node))
     return if nth < is.lanes then Lane(vector = found, nth = nth) else none
   }
   let known = c.draft.constant(index(&c, c.s.part(node, 1))) else { return none }
@@ -360,7 +360,7 @@ positional fn write(c: &Writing.Writer, to: Writing.Found, from: u32, node: u32)
     return
   }
   let is_array = c.s.row(to.type).is.form == .array
-  var found = whole(&c, from, if is_array then Constructing.cell_of(&c, to.type) else to.type)
+  var found = whole(&c, from, if is_array then c.s.cell_of(to.type) else to.type)
   // A list that waits is read with what the place takes.
   let wants = Constructing.wants_elements(&c, to, found)
   if wants != 0 { found = expression(&c, found.node, wants) }
@@ -372,7 +372,7 @@ positional fn write(c: &Writing.Writer, to: Writing.Found, from: u32, node: u32)
 positional fn step_by(c: &Writing.Writer, node: u32, becomes: Core.Op, around: u32, all: u32) {
   let x = c.s.first(node)
   let y = c.s.part(node, 1)
-  let op = Operating.signed(c.s.own(node))
+  let op = Core.of_sign(c.s.own(node))
   let to = Assignments.target_of(&c, x)
   if to.is_there {
     if not Assignments.can_set(&c, x, to) {
@@ -473,6 +473,14 @@ positional fn binds_test(c: &Writing.Writer, test: u32, part: u32) {
   Lettings.names(&c, nameable(&c, found, part), type, test, part, token, false, is_sum)
 }
 
+// Gives the name at the token [token] the block [own] that a call can leave out, in the way where it is there.
+positional fn declares_there(c: &Writing.Writer, own: Draft.Local, token: u32) {
+  var there = own
+  there.can_miss = false
+  there.is_gone = false
+  let _ = Designating.declare(&c, there, token)
+}
+
 // `if let y = x { } else { }`.
 positional fn branch_there(c: &Writing.Writer, node: u32, test: u32) {
   let body = c.s.part(node, 1)
@@ -486,10 +494,7 @@ positional fn branch_there(c: &Writing.Writer, node: u32, test: u32) {
     if local != nowhere and own.stands == .block {
       let asked = Branches.asks_block(&c, node, own)
       Branches.enters(&c, asked)
-      var there = own
-      there.can_miss = false
-      there.is_gone = false
-      let _ = Designating.declare(&c, there, token)
+      declares_there(&c, own, token)
       block(&c, body)
       Branches.leaves(&c, asked)
       c.draft.end_names(asked.names)
@@ -741,12 +746,7 @@ positional fn branch_way(
   for k: u32 in 0..2 {
     // The first way of an `if let` is open since [Branches.tries], for what it opens is read in it.
     if not is_let or k != 0 { Branches.enters(&c, inner) }
-    if is_left_out and k == 0 {
-      var there = own
-      there.can_miss = false
-      there.is_gone = false
-      let _ = Designating.declare(&c, there, sat(c.s.tree.node(test).first + 1))
-    }
+    if is_left_out and k == 0 { declares_there(&c, own, sat(c.s.tree.node(test).first + 1)) }
     if is_let and k == 0 { binds_test(&c, test, part) }
     let way = c.s.part(node, k + 1)
     ways[k] = if c.s.kind(way) == .If then branch_way(&c, inner.at, way, due, is_placed)
@@ -1028,7 +1028,7 @@ positional fn taken_by(
 
 // `flock.add(s)`, `flock.remove(id)` and `flock.clear()`.
 positional fn on_people(c: &Writing.Writer, node: u32, callee: u32, at: Writing.Found, args: u32) -> Writing.Found {
-  let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
+  let name = Naming.last_name(&c.s, callee)
   let state = stack(Intrinsics.begins_on_people(&c, node, callee, at, name, args))
   var given = Writing.Found()
   if not state.is_done { given = expression(&c, state.one, state.wants) }
@@ -1072,7 +1072,7 @@ positional fn invoked(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found
   if route.means == .method {
     let base = c.s.first(callee)
     // Of a member that is gone no script starts or stops.
-    let name = c.s.tree.tokens.text(Settling.last_token(&c, callee))
+    let name = Naming.last_name(&c.s, callee)
     let of_member = (name == "stop" or Scripting.is_named(&c, name)) and Dotting.may_name_nobody(&c, base)
     var gone = nowhere
     if of_member { gone = Dotting.begin_nobody(&c, node) }
@@ -1089,7 +1089,7 @@ positional fn invoked(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found
       } else {
         let _ = routed(&c, node, Invocations.on_value(&c, callee, led), led, want)
       }
-      Dotting.end_nobody(&c, gone)
+      Stirring.over(&c, gone)
       return Writing.Found(is = .nothing)
     }
     route = Invocations.on_value(&c, callee, led)
@@ -1121,7 +1121,7 @@ positional fn routed(
     dotted {
       // A variant of an enum that only the place names waits for that.
       if not Expressing.makes(&c, callee, want) { return Settling.waiting(&c, node) }
-      let made = variant(&c, callee, args, Settling.inner_of(&c, want), want)
+      let made = variant(&c, callee, args, c.s.inner_of(want), want)
       return Settling.held_in(&c, made, want, node)
     }
     block { return called_by_type(&c, args, Handing.block_call(&c, node, route.at)) }
@@ -1508,7 +1508,7 @@ export positional fn own_tuple(c: &Writing.Writer, node: u32) -> Writing.Found {
 // What is made of lanes, a list or a variant with a dot, where a [type] is due.
 positional fn made_of(c: &Writing.Writer, node: u32, type: u32, keeps: bool) -> Writing.Found {
   let kind = c.s.kind(node)
-  let held = Settling.inner_of(&c, type)
+  let held = c.s.inner_of(type)
   c.s.note(node, held)
   let made = if kind == .Group then lanes(&c, node, type)
       else if kind == .Dotted then variant(&c, node, nowhere, held, type)
@@ -1590,7 +1590,7 @@ positional fn unread(c: &Writing.Writer, args: u32) {
 
 // Lanes in brackets where a type is due: of a struct its members, else a vector.
 positional fn lanes(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found {
-  let type = Settling.inner_of(&c, want)
+  let type = c.s.inner_of(want)
   let is = c.s.row(type).is
   if is.form == .record { return members(&c, node, node, type, false) }
   if is.form != .plain or is.lanes < 2 { return Written.no_vector(&c, node, type) }
@@ -1758,7 +1758,7 @@ positional fn binary(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found 
   if Operating.is_compared(&c, node) {
     let x = c.s.first(node)
     let y = c.s.part(node, 1)
-    return written_around(&c, compared(&c, Operating.signed(c.s.own(node)), x, y, node))
+    return written_around(&c, compared(&c, Core.of_sign(c.s.own(node)), x, y, node))
   }
   return sums(&c, node, want)
 }
@@ -1976,10 +1976,7 @@ positional fn choice(c: &Writing.Writer, node: u32, want: u32) -> Writing.Found 
     let own = c.draft.locals.get(local) else Draft.Local()
     if local != nowhere and own.stands == .block {
       Choosing.begins_given(&c, &state, node, want, own)
-      var there = own
-      there.can_miss = false
-      there.is_gone = false
-      let _ = Designating.declare(&c, there, sat(c.s.tree.node(head).first + 1))
+      declares_there(&c, own, sat(c.s.tree.node(head).first + 1))
     } else {
       Choosing.begins_tried(&c, &state, node, want, tested)
       binds_test(&c, head, tested)

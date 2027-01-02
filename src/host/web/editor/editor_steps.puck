@@ -12,7 +12,6 @@ unsafe {
     fn apply(steps: ptr, count: u64)
     fn begin_event(name: ptr, size: u64)
     fn event_text(name: ptr, size: u64, text: ptr, count: u64)
-    fn event_flag(name: ptr, size: u64, flag: u32)
     /// Each is answered later with its number: after a delay in milliseconds, or with the text at an address.
     fn after(milliseconds: u32, number: u32)
     fn load(address: ptr, count: u64, number: u32)
@@ -34,10 +33,6 @@ const saying_names: [[u8]; Editor.Saying] = [
 
 positional fn send_text(name: [u8], text: [u8]) {
   unsafe { event_text(name = address(name), size = length(name), text = address(text), count = length(text)) }
-}
-
-positional fn send_flag(name: [u8], flag: bool) {
-  unsafe { event_flag(name = address(name), size = length(name), flag = if flag then 1 else 0) }
 }
 
 const class_names: [[u8]; Editor.Class] = [
@@ -170,15 +165,15 @@ export positional fn step(live: &Live) -> u32 {
 
   let do = stack(Requests.Wants(Editor.Event))
   if told.act == .hear {
-    let name = LivePages.piece(handed, 0) else ""
+    let name = LivePages.text_of(handed, 0)
     var is_known = false
     if name == "show" {
       is_known = true
       Editor.hear_show(
         model = &live.model,
-        file = LivePages.piece(handed, 1) else "",
-        text = LivePages.piece(handed, 2) else "",
-        fixed = (LivePages.piece(handed, 3) else "") == "true",
+        file = LivePages.text_of(handed, 1),
+        text = LivePages.text_of(handed, 2),
+        fixed = LivePages.text_of(handed, 3) == "true",
         do = &do,
       )
     }
@@ -186,23 +181,23 @@ export positional fn step(live: &Live) -> u32 {
       is_known = true
       Editor.hear_file(
         model = &live.model,
-        file = LivePages.piece(handed, 1) else "",
-        text = LivePages.piece(handed, 2) else "",
-        fixed = (LivePages.piece(handed, 3) else "") == "true",
+        file = LivePages.text_of(handed, 1),
+        text = LivePages.text_of(handed, 2),
+        fixed = LivePages.text_of(handed, 3) == "true",
         do = &do,
       )
     }
     if name == "missing" {
       is_known = true
-      Editor.hear_missing(model = &live.model, file = LivePages.piece(handed, 1) else "")
+      Editor.hear_missing(model = &live.model, file = LivePages.text_of(handed, 1))
     }
     if name == "texts" {
       is_known = true
       Editor.hear_texts(
         model = &live.model,
-        files = LivePages.piece(handed, 1) else "",
-        texts = LivePages.piece(handed, 2) else "",
-        fixed = (LivePages.piece(handed, 3) else "") == "true",
+        files = LivePages.text_of(handed, 1),
+        texts = LivePages.text_of(handed, 2),
+        fixed = LivePages.text_of(handed, 3) == "true",
         do = &do,
       )
     }
@@ -212,7 +207,7 @@ export positional fn step(live: &Live) -> u32 {
     }
     if name == "files" {
       is_known = true
-      Editor.hear_files(model = &live.model, all = LivePages.piece(handed, 1) else "")
+      Editor.hear_files(model = &live.model, all = LivePages.text_of(handed, 1))
     }
     if name == "up" {
       is_known = true
@@ -220,40 +215,40 @@ export positional fn step(live: &Live) -> u32 {
     }
     if name == "down" {
       is_known = true
-      Editor.hear_down(model = &live.model, why = LivePages.piece(handed, 1) else "")
+      Editor.hear_down(model = &live.model, why = LivePages.text_of(handed, 1))
     }
     if name == "server" {
       is_known = true
-      Editor.hear_server(model = &live.model, piece = LivePages.piece(handed, 1) else "", do = &do)
+      Editor.hear_server(model = &live.model, piece = LivePages.text_of(handed, 1), do = &do)
     }
     if name == "changed" {
       is_known = true
-      Editor.hear_changed(model = &live.model, file = LivePages.piece(handed, 1) else "", do = &do)
+      Editor.hear_changed(model = &live.model, file = LivePages.text_of(handed, 1), do = &do)
     }
     if name == "renamed" {
       is_known = true
       Editor.hear_renamed(
         model = &live.model,
-        file = LivePages.piece(handed, 1) else "",
-        name = LivePages.piece(handed, 2) else "",
+        file = LivePages.text_of(handed, 1),
+        name = LivePages.text_of(handed, 2),
         do = &do,
       )
     }
     if name == "gone" {
       is_known = true
-      Editor.hear_gone(model = &live.model, file = LivePages.piece(handed, 1) else "", do = &do)
+      Editor.hear_gone(model = &live.model, file = LivePages.text_of(handed, 1), do = &do)
     }
     if name == "settings" {
       is_known = true
-      Editor.hear_settings(model = &live.model, all = LivePages.piece(handed, 1) else "")
+      Editor.hear_settings(model = &live.model, all = LivePages.text_of(handed, 1))
     }
     if name == "go" {
       is_known = true
       Editor.hear_go(
         model = &live.model,
-        file = LivePages.piece(handed, 1) else "",
-        line = clamp(Texts.parse_u64(text = LivePages.piece(handed, 2) else "") else 0),
-        column = clamp(Texts.parse_u64(text = LivePages.piece(handed, 3) else "") else 0),
+        file = LivePages.text_of(handed, 1),
+        line = clamp(Texts.parse_u64(text = LivePages.text_of(handed, 2)) else 0),
+        column = clamp(Texts.parse_u64(text = LivePages.text_of(handed, 3)) else 0),
         do = &do,
       )
     }
@@ -263,14 +258,14 @@ export positional fn step(live: &Live) -> u32 {
     }
     if name == "picker" {
       is_known = true
-      Editor.hear_picker(model = &live.model, list = LivePages.piece(handed, 1) else "", do = &do)
+      Editor.hear_picker(model = &live.model, list = LivePages.text_of(handed, 1), do = &do)
     }
     if name == "command" {
       is_known = true
       Editor.hear_command(
         model = &live.model,
-        action = LivePages.piece(handed, 1) else "",
-        value = LivePages.piece(handed, 2) else "",
+        action = LivePages.text_of(handed, 1),
+        value = LivePages.text_of(handed, 2),
         do = &do,
       )
     }
@@ -278,8 +273,8 @@ export positional fn step(live: &Live) -> u32 {
       is_known = true
       Editor.hear_symbol(
         model = &live.model,
-        command = LivePages.piece(handed, 1) else "",
-        cell = LivePages.piece(handed, 2) else "",
+        command = LivePages.text_of(handed, 1),
+        cell = LivePages.text_of(handed, 2),
         do = &do,
       )
     }

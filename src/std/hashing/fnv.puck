@@ -1,20 +1,58 @@
-/// FNV-1a over whole words: one number that stands for a long result, to compare it in a test. It is the same in every
-/// version of std. Hash data with [Xxh128], and take [MulCrc] to look something up.
+/// FNV-1a: one number that stands for a long result, to compare it in a test, over whole words or over bytes, in 64
+/// bits or 32. It is the same in every version of std. Hash data with [Xxh128], and take [MulCrc] to look something up.
 module Fnv
 
 /// Returns [hash] with [word] mixed in, as FNV-1a mixes in a byte. Begin with [start].
 export fn word(hash: u64, word: u64) -> u64 { return wrap((hash ^ word) * fnv_prime) }
 
-// The prime of FNV-1a for 64 bits.
-const fnv_prime: u64 = (1 << 40) + (1 << 8) + 0xB3
+/// Returns [hash] with each byte of [data] mixed in, as [word] mixes one in: FNV-1a of [data] from [start]. Empty data
+/// gives [hash] itself, so that a text can go in piece by piece.
+export fn bytes(hash: u64, data: [u8]) -> u64 {
+  var all = hash
+  for byte in data { all = word(hash = all, word = byte) }
+  return all
+}
 
-/// The hash to begin [word] with. The authors of FNV-1a made it from a sentence, by an older rule that multiplies first
-/// and starts from 0 (RFC 9923).
+/// Returns FNV-1a of 32 bits with each byte of [data] mixed in, going on [from] an earlier one. Begin with [start32].
+/// Empty data gives [from] itself.
+export fn bytes32(data: [u8], from: u32) -> u32 {
+  var all = from
+  for byte in data { all = word32(hash = all, word = byte) }
+  return all
+}
+
+/// Returns [hash] of 32 bits with [word] mixed in, as FNV-1a mixes in a byte. Begin with [start32].
+export fn word32(hash: u32, word: u32) -> u32 { return wrap((hash ^ word) * fnv_prime32) }
+
+// The primes of FNV-1a for 64 bits and for 32.
+const fnv_prime: u64 = (1 << 40) + (1 << 8) + 0xB3
+const fnv_prime32: u32 = (1 << 24) + (1 << 8) + 0x93
+
+// The authors of FNV-1a made the number that it starts with from this, by an older rule that multiplies first and starts
+// from 0 (RFC 9923).
+const sentence = "chongo <Landon Curt Noll> /\\../\\"
+
+/// The hash to begin [word] and [bytes] with.
 export const start: u64 = {
-  let sentence = "chongo <Landon Curt Noll> /\\../\\"
   var hash: u64 = 0
   for byte in sentence { hash = wrap(hash * fnv_prime) ^ byte }
   hash
 }
 
-example { start == 0xCBF29CE484222325 }
+/// The hash to begin [bytes32] with.
+export const start32: u32 = {
+  var hash: u32 = 0
+  for byte in sentence { hash = wrap(hash * fnv_prime32) ^ byte }
+  hash
+}
+
+example { start == 0xCBF29CE484222325 and start32 == 0x811C9DC5 and fnv_prime32 == 0x01000193 }
+
+// The values that the authors publish for one letter.
+example {
+  bytes(hash = start, data = "a") == 0xAF63DC4C8601EC8C and bytes32(data = "a", from = start32) == 0xE40C292C
+  bytes(hash = start, data = "") == start and bytes32(data = "", from = 7) == 7
+  word32(hash = start32, word = 'a') == 0xE40C292C
+  bytes(hash = bytes(hash = start, data = "fo"), data = "obar") == bytes(hash = start, data = "foobar")
+  bytes32(data = "obar", from = bytes32(data = "fo", from = start32)) == bytes32(data = "foobar", from = start32)
+}

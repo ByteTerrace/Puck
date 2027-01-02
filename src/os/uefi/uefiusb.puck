@@ -17,6 +17,7 @@ import Haptics
 import InputRequests
 import Texts
 import Timers
+import Views
 
 unsafe {
   foreign c {
@@ -410,7 +411,7 @@ positional fn reads_as(one: &Opened, family: GamepadModels.Family) -> bool {
     return false
   }
   let all = stack([u8; 4096])
-  let total = clamp(u16(head[2]) | (u16(head[3]) << 8), 9, 4096)
+  let total = clamp(load(u16, head[2..4]), 9, 4096)
   if unsafe {
     not one.request(
       get_descriptor_device,
@@ -433,7 +434,7 @@ positional fn reads_as(one: &Opened, family: GamepadModels.Family) -> bool {
     if length < 2 or at + length > total { break }
     if kind == descriptor_interface { is_ours = (all[at + 2] else 0) == one.interface }
     if kind == descriptor_hid and is_ours and length >= 9 {
-      count = clamp(u16(all[at + 7]) | (u16(all[at + 8]) << 8), 0, 4096)
+      count = clamp(Views.read_number(all, u64(at) + 7, 2, 0u16), 0, 4096)
       break
     }
     at = at + length
@@ -471,8 +472,8 @@ positional unsafe fn take(s: &State, handle: ptr, now: u64) {
   let part = stack([u8; 16])
   let is_told = get_descriptor(at = load(ptr, one.io + get_device_descriptor_at), io = one.io, to = address(whole)) == 0
       and get_descriptor(at = load(ptr, one.io + get_interface_descriptor_at), io = one.io, to = address(part)) == 0
-  let vendor = u16(whole[8]) | (u16(whole[9]) << 8)
-  let product = u16(whole[10]) | (u16(whole[11]) << 8)
+  let vendor = load(u16, whole[8..10])
+  let product = load(u16, whole[10..12])
   let family = GamepadModels.of(vendor = vendor, product = product)
   one.interface = part[2]
   // Of an endpoint the address lies at 2, with the direction in its highest bit, and its kind at 3, which is 3 for
@@ -715,7 +716,7 @@ positional fn hear(s: &State, one: &Opened, ring: &Devices.Ring, now: u64, time:
     // A device without numbers gets a 0 in front, as elsewhere.
     let bytes = stack([u8; 72])
     let count = min(from.length, report_bytes)
-    for i in 0..count { bytes[1 + i] = from.bytes[i] }
+    Views.copy(to = bytes[1..], from = from.bytes[0..count])
     let at = s.time_of(from.counter, counts, time)
     let nth = one.read
     one.read = wrap(one.read + 1)
@@ -776,8 +777,7 @@ positional unsafe fn answer(one: &Opened, ring: &Devices.Ring, requests: ptr, no
 // Does what the driver of [one] wants: [out] begins with the number of the report, which is 0 for a device without
 // numbers and is not sent then.
 positional fn send(one: &Opened, want: GamepadReports.Want, out: [u8; 128], now: u64) {
-  let bytes = stack([u8; 128])
-  for i in 0..128 { bytes[i] = out[i] }
+  let bytes = stack(out)
   let skip: u16 = if one.is_numbered then 0 else 1
   let data = unsafe { address(bytes) + skip }
   let number: u16 = bytes[0]

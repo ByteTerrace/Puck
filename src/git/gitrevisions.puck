@@ -139,10 +139,8 @@ positional fn step(
     if kind == .none and word != "" { return unread(&why, text) }
     return peel(&r, id, kind, &why)
   }
-  var digits: u64 = 0
-  while digits < length(s.rest) and Texts.is_digit(c = s.rest[digits]) bound 12 else { return unread(&why, text) } {
-    digits += 1
-  }
+  let digits = first_position(for c in s.rest where not Texts.is_digit(c = c)) else length(s.rest)
+  if digits > 12 { return unread(&why, text) }
   let word = s.rest[0..digits] else ""
   s.rest = s.rest[digits..] else ""
   let count = (if word == "" then 1 else Texts.parse_digits(text = word)) else 0

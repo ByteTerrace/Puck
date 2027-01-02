@@ -9,6 +9,7 @@
 /// The key of an account signs nothing here, and no request either, since whoever has it may do anything for ever. A
 /// principal with a role does all of that ([Entra], [ManagedIdentities]).
 module BlobLinks
+import Addresses
 import Base64
 import Credentials
 import Dates
@@ -41,8 +42,7 @@ positional fn mac(j: &Jobs.Job, key: Secrets.Secret, text: [u8]) -> Secrets.Secr
   if own == "" { return Secrets.Secret() }
   let made = stack([u8; Hmac.mac_bytes])
   Hmac.mac_revealed(own, text, &made)
-  let to: &[u8] = j.room.zeros(Base64.encoded_length(length(made), .plain))
-  return Secrets.lying(Base64.encode(bytes = made, to = &to, form = .plain) else "")
+  return Secrets.lying(j.room.base64(made, .plain))
 }
 
 // ---- One that was handed over
@@ -107,7 +107,7 @@ unsafe fn hear_user(job: ptr, own: ptr, want: ptr, response: ptr) -> u32 {
 // All parameters of a signature begin with `s`, or with `rsc` for the headers of the answer. A link to a version or a
 // snapshot says which one beside that. Nothing else may choose what a request does.
 positional fn is_signature(query: [u8]) -> bool {
-  if any(for c in query { c <= ' ' or c >= delete or c == '#' or c == '?' }) { return false }
+  if any(for c in query { not Texts.is_graphic(c = c) or c == '#' or c == '?' }) { return false }
   let r = stack(Texts.Cursor(rest = query))
   while r.rest != "" bound greatest(u32) {
     let name = Texts.nth_part(r.read_part('&'), '=', 0)
@@ -146,7 +146,7 @@ unsafe fn apply_signature(job: ptr, own: ptr, want: ptr, request: ptr, grant: pt
   let text = Secrets.disclosed(handed.signature)
   // A second try finds it there already. Elsewhere in the address it would be the name of something.
   if not Texts.ends_with(text = url, end = text) {
-    asked.message.url = j.room.joined([url, if Texts.find(text = url, part = "?") == none then "?" else "&", text])
+    asked.message.url = j.room.joined([url, if Texts.contains(text = url, part = "?") then "&" else "?", text])
   }
   if j.room.short { let _ = j.short() return 0 }
   if handed.user.applies != 0 {
@@ -174,13 +174,14 @@ positional fn sas_time(text: [u8]) -> Instants.Instant? {
   if len != 17 and len != 22 { return none }
   let zone = text[16] else { return none }
   if (len == 17 and zone != 'Z' and zone != 'z') or (len == 22 and zone != '+' and zone != '-') { return none }
-  let full = stack([u8; 25])
-  for i in 0..16 { full[i] = text[i] else { return none } }
-  full[16] = ':'
-  full[17] = '0'
-  full[18] = '0'
-  for i in 16..len { full[i + 3] = text[i] else { return none } }
-  return TimeTexts.read_rfc3339(text = full[0..len + 3])
+  // The seconds that minute precision leaves out go in ahead of the zone.
+  let r = stack(Texts.Cursor(rest = text))
+  let minutes = r.read_bytes(16) else { return none }
+  let full = stack(Texts.Writer(to = stack([u8; 25])))
+  full.write(minutes)
+  full.write(":00")
+  full.write(r.rest)
+  return TimeTexts.read_rfc3339(text = full.written() else "")
 }
 
 example {
@@ -199,7 +200,7 @@ export positional fn is_over(j: &Jobs.Job, who: &Credentials.Credential) -> bool
   if unsafe { who.applies != u64(address(apply_signature)) } { return false }
   let signature = unsafe { Secrets.disclosed(view_from_pointer(&[Handed], ptr(who.own), 1)[0].signature) }
   let end = Urls.value_of(pairs = signature, name = "se") else { return false }
-  let text = Urls.decode(text = end, form = false, to = &j.room.zeros(length(end))) else { return false }
+  let text = Urls.decoded(&j.room, end, false) else { return false }
   let when = sas_time(text) else { return false }
   return not j.now().is_before(when)
 }
@@ -263,22 +264,10 @@ positional fn ordered(j: &Jobs.Job, permissions: [u8]) -> [u8] {
   return all.used()
 }
 
-// An address of IPv4 as a number.
-positional fn ipv4(text: [u8]) -> u32? {
-  if count(for c in text where c == '.') != 3 { return none }
-  var all: u32 = 0
-  for i in 0..4 {
-    let part = Texts.parse_u64(text = Texts.nth_part(text, '.', i)) else { return none }
-    if part > 255 { return none }
-    all = (all << 8) | u32(part)
-  }
-  return all
-}
-
 positional fn is_range(text: [u8]) -> bool {
   let end = Texts.end_of_part(text, '-')
-  let first = ipv4(text[0..end]) else { return false }
-  let last = if end == length(text) then first else ipv4(text[end + 1..]) else { return false }
+  let first = Addresses.ipv4(text[0..end]) else { return false }
+  let last = if end == length(text) then first else Addresses.ipv4(text[end + 1..]) else { return false }
   return first <= last
 }
 
@@ -367,19 +356,9 @@ example { depth("a") == 1 and depth("a/b/c") == 3 and depth("/a/b/") == 2 }
 
 positional fn protocols(at: &Place) -> [u8] { return if at.is_open then "https,http" else "https" }
 
-positional fn lines(j: &Jobs.Job, texts: [[u8]]) -> [u8] {
-  let all = stack(Lists.List(u8))
-  for i in 0..length(texts) {
-    if i > 0 { j.room.push(&all, '\n') }
-    j.room.push_all(&all, texts[i])
-  }
-  return all.used()
-}
-
 // What is signed, by the layout of version 2025-07-05. From 2026-04-06 on there are two lines more.
 positional fn string_to_sign(j: &Jobs.Job, at: &Place, t: &Terms, d: &DelegationKey) -> [u8] {
-  return lines(
-    &j,
+  return j.room.joined_with(
     [
       t.permissions,
       time_text(&j, t.start),
@@ -408,16 +387,12 @@ positional fn string_to_sign(j: &Jobs.Job, at: &Place, t: &Terms, d: &Delegation
       t.content_language,
       t.content_type
     ],
+    "\n",
   )
 }
 
 positional fn put(j: &Jobs.Job, to: &Lists.List(u8), name: [u8], value: [u8]) {
-  if value == "" { return }
-  if to.count > 0 { j.room.push(&to, '&') }
-  j.room.push_all(&to, name)
-  j.room.push(&to, '=')
-  let one = stack([u8; 3])
-  for c in value { j.room.push_all(&to, Urls.encoded(c, false, &one)) }
+  if value != "" { Urls.push_pair(&j.room, &to, name, value) }
 }
 
 /// Returns the parameters of a link to [at] for [t], which [check] has found good, signed with [d]. An empty secret

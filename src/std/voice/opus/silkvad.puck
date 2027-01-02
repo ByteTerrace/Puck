@@ -18,10 +18,8 @@ export positional fn vad_init(ps_silk_vad: &SilkStates.VadState) -> i32 {
   }
   ps_silk_vad.counter = 15
   // init smoothed energy-to-noise ratio
-  for b_ in 0..OpusSizes.vad_n_bands {
-    // 100 * 256 --> 20 dB SNR
-    ps_silk_vad.nrg_ratio_smth_q8[b_] = 25600
-  }
+  // 100 * 256 --> 20 dB SNR
+  ps_silk_vad.nrg_ratio_smth_q8 = 25600
   return ret
 }
 
@@ -270,45 +268,32 @@ export positional fn hp_variable_cutoff(state_fxx: &[SilkStates.EncoderChannel])
   }
 }
 
+// Writes to [out] the taps [from], moved by [fac_q16] of the way that leads from [below] to [above]. Returns whether all
+// of them are there.
+positional fn move_taps(out: &[i32], from: [i32], below: [i32], above: [i32], fac_q16: i32) -> bool {
+  for i in 0..length(out) {
+    out[i] = OpusMaths.smlawb(from[i], wrap(above[i] - below[i]), fac_q16) else { return false }
+  }
+  return true
+}
+
 // Helper function, interpolates the filter taps
 positional fn lp_interpolate_filter_taps(b_q28: &[i32], a_q28: &[i32], ind: i32, fac_q16: i32) {
   if ind < 4 {
     if fac_q16 > 0 {
-      // fac_Q16 is in range of a 16-bit int
-      if fac_q16 < 32768 {
-        // Piece-wise linear interpolation of B and A
-        for nb in 0..OpusSizes.transition_nb {
-          b_q28[nb] = OpusMaths.smlawb(
-            SilkTables.transition_lp_b_q28[ind][nb],
-            wrap(SilkTables.transition_lp_b_q28[ind + 1][nb] - SilkTables.transition_lp_b_q28[ind][nb]),
-            fac_q16,
-          ) else { return }
-        }
-        for na in 0..OpusSizes.transition_na {
-          a_q28[na] = OpusMaths.smlawb(
-            SilkTables.transition_lp_a_q28[ind][na],
-            wrap(SilkTables.transition_lp_a_q28[ind + 1][na] - SilkTables.transition_lp_a_q28[ind][na]),
-            fac_q16,
-          ) else { return }
-        }
-      } else {
-        // ( fac_Q16 - ( 1 << 16 ) ) is in range of a 16-bit int
-        // Piece-wise linear interpolation of B and A
-        for nb in 0..OpusSizes.transition_nb {
-          b_q28[nb] = OpusMaths.smlawb(
-            SilkTables.transition_lp_b_q28[ind + 1][nb],
-            wrap(SilkTables.transition_lp_b_q28[ind + 1][nb] - SilkTables.transition_lp_b_q28[ind][nb]),
-            wrap(fac_q16 - 65536),
-          ) else { return }
-        }
-        for na in 0..OpusSizes.transition_na {
-          a_q28[na] = OpusMaths.smlawb(
-            SilkTables.transition_lp_a_q28[ind + 1][na],
-            wrap(SilkTables.transition_lp_a_q28[ind + 1][na] - SilkTables.transition_lp_a_q28[ind][na]),
-            wrap(fac_q16 - 65536),
-          ) else { return }
-        }
-      }
+      // Piece-wise linear interpolation of B and A, from the nearer of the two filters, so that the factor is in range of
+      // a 16-bit int
+      let is_lower: bool = fac_q16 < 32768
+      let near: i32 = if is_lower then ind else wrap(ind + 1)
+      let by_q16: i32 = if is_lower then fac_q16 else wrap(fac_q16 - 65536)
+      let b_from = SilkTables.transition_lp_b_q28[near][0..] else { return }
+      let b_below = SilkTables.transition_lp_b_q28[ind][0..] else { return }
+      let b_above = SilkTables.transition_lp_b_q28[ind + 1][0..] else { return }
+      if not move_taps(&b_q28, b_from, b_below, b_above, by_q16) { return }
+      let a_from = SilkTables.transition_lp_a_q28[near][0..] else { return }
+      let a_below = SilkTables.transition_lp_a_q28[ind][0..] else { return }
+      let a_above = SilkTables.transition_lp_a_q28[ind + 1][0..] else { return }
+      if not move_taps(&a_q28, a_from, a_below, a_above, by_q16) { return }
     } else {
       OpusMaths.copy(&b_q28, SilkTables.transition_lp_b_q28[ind], OpusSizes.transition_nb) else { return }
       OpusMaths.copy(&a_q28, SilkTables.transition_lp_a_q28[ind], OpusSizes.transition_na)

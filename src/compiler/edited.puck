@@ -192,6 +192,16 @@ export positional fn read_at(c: &Code, at: u32, nth: u32) -> u32 { return c.read
 /// The value that the step [at] defines at [nth], or [Pir.nowhere].
 export positional fn give_at(c: &Code, at: u32, nth: u32) -> u32 { return c.gives(at)[nth] else nowhere }
 
+/// Adds to [uses], which has a place for each value, how often the steps of [c] read that value. A count stops at the
+/// end of `u32`. Returns `false` if a step reads a number that has no place in [uses], which is counted nowhere.
+export positional fn count_reads(c: &Code, uses: &[u32]) -> bool extra {
+  var fits = true
+  for at in c.order(0) {
+    for v in c.reads(at) { if v < length(uses) { sat(uses[v] += 1) } else { fits = false } }
+  }
+  return fits
+}
+
 /// The first value that the step [at] defines, or [Pir.nowhere].
 export positional fn result(c: &Code, at: u32) -> u32 { return c.give_at(at, 0) }
 
@@ -204,6 +214,20 @@ export positional fn type(c: &Code, value: u32) -> Pir.Type { return (c.values.g
 /// The step that defines [value], or [Pir.nowhere] for a parameter.
 export positional fn maker(c: &Code, value: u32) -> u32 {
   return (c.values.get(value) else Pir.Value(step = nowhere)).step
+}
+
+/// How many claims of the prover on one value a pass that looks for a shape of code follows.
+export const near_claims: u32 = 8
+
+/// [value], or what it is a claim of the prover about, through [most] claims at most.
+export positional fn unproved(c: &Code, value: u32, most: u32) -> u32 {
+  var now = value
+  for _ in 0..most {
+    let maker = c.maker(now)
+    if maker == nowhere or c.step(maker).op != .prove { break }
+    now = c.read_at(maker, 0)
+  }
+  return now
 }
 
 /// The first and the last step of [region].
@@ -268,8 +292,7 @@ export positional fn carried(c: &Code, at: u32) -> [u32] {
 
 /// Whether [value] is one lane, of whole numbers of at most 64 bits.
 export positional fn is_word(c: &Code, value: u32) -> bool {
-  let type = c.type(value)
-  return type.lanes == 1 and type.kind.is_integer() and type.kind.bytes() <= 8
+  return Pir.is_word(c.type(value))
 }
 
 /// Whether [value] is made in the region [body], or handed to it.
@@ -310,7 +333,7 @@ positional fn named(c: &Code, type: Pir.Type, like: u32, nth: u32, tag: [u8], nu
 /// Puts [value] into the lanes that [type] has, as the numbers of a constant.
 export positional fn lanes_of(c: &Code, value: u128, type: Pir.Type) -> Spans.Span {
   let at = c.numbers.count
-  for _ in 0..type.lanes { c.room.push(&c.numbers, value) }
+  c.room.push_repeated(&c.numbers, value, type.lanes)
   return Spans.Span(at = at, count = type.lanes)
 }
 
@@ -466,7 +489,7 @@ export positional fn dissolve(c: &Code, region: u32, at: u32) {
 
 /// Has [now] stand for [value] from here on: [settle] puts it in the place of that.
 export positional fn replace(c: &Code, value: u32, now: u32) {
-  while c.stands.count <= value and not c.room.short bound nowhere { c.room.push(&c.stands, nowhere) }
+  c.room.extend_with(&c.stands, u64(value) + 1, nowhere)
   let _ = c.stands.set(index = value, item = now)
 }
 
@@ -1190,6 +1213,23 @@ export positional fn put_into(to: &Written, m: &Pir.Module, c: &Code, from: &Sup
   from.push_all(&m.operands, to.operands.used())
   from.push_all(&m.numbers, c.numbers.used())
   from.push_all(&m.names, c.names.used())
+}
+
+/// Makes [to], which [write] filled from [c], the code of the function in the place [k] of [m]: puts its rows behind
+/// those of [m] ([put_into]). Returns `false` if [m] has no function there.
+export positional fn replace_code(
+  to: &Written,
+  m: &Pir.Module,
+  k: u32,
+  c: &Code,
+  from: &Supplies.Supply,
+) -> bool extra {
+  let rows = stack(Pir.begin(of = &m))
+  put_into(&to, &m, &c, &from)
+  Pir.finish(of = &m, function = &rows)
+  let own = &m.functions.used()[k] else { return false }
+  Pir.take_code(function = &own, rows = rows)
+  return true
 }
 
 // The lists of a module that hold the code of its functions.

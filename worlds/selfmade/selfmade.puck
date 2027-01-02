@@ -11,6 +11,7 @@
 module Selfmade
 import Gamepads
 import Reels
+import Texts
 
 input reel: [u8]
 input pad: Gamepads.Gamepad
@@ -642,8 +643,7 @@ fn write_threads(own: &State, reel: [u8]) {
 
 // What stands behind the last dot of a name.
 fn behind_dot(text: [u8]) -> [u8] {
-  var own = text
-  for n in 0..length(text) { if text[n] == '.' { own = text[n + 1..] } }
+  let own = Texts.last_part(text, '.')
   return own[0..21] else own
 }
 

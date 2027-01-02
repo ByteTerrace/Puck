@@ -19,6 +19,7 @@ import Supervising
 import SystemErrors
 import Texts
 import Time
+import Views
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
@@ -51,11 +52,11 @@ unsafe fn command(start: ptr) -> u32 {
   let given = stack(Lists.List(Environment.Argument))
   if not m.environment.arguments(&m.room, &given, &w.why) { return m.end(Records.refused) }
   let all = given.used()
-  let verb = word(all, 0)
+  let verb = Environment.word(all, 0)
   if verb == "supervise" {
-    let turn = Texts.parse_u64(text = word(all, 3)) else 0
+    let turn = Texts.parse_u64(text = Environment.word(all, 3)) else 0
     if turn == 0 or turn > greatest(u32) { return m.end(Records.refused) }
-    return m.end(Supervising.supervise(&m, word(all, 1), word(all, 2), u32(turn)))
+    return m.end(Supervising.supervise(&m, Environment.word(all, 1), Environment.word(all, 2), u32(turn)))
   }
   let code = done(&m, &w, verb, all[1..] else [])
   if m.system.lacks != 0 {
@@ -63,10 +64,6 @@ unsafe fn command(start: ptr) -> u32 {
     return m.end(Records.refused)
   }
   return m.end(code)
-}
-
-positional fn word(all: [Environment.Argument], nth: u32) -> [u8] {
-  return (all[nth] else Environment.Argument()).text
 }
 
 // What the user asked for.
@@ -229,7 +226,7 @@ positional fn read_words(m: &Program.Program, w: &Wish, own: [u8], words: [Envir
       w.only_running = true
       continue
     }
-    let value = (words[at] else Environment.Argument()).text
+    let value = Environment.word(words, at)
     if at >= length(words) { return m.room.joined(["`", word, "` needs something behind it"]) }
     at += 1
     if word == "--prompt" {
@@ -627,21 +624,16 @@ positional fn all_runs(
   let found = to.used()
   m.room.sort(
     items = &found,
-    less = (a, b) { a.began > b.began or (a.began == b.began and a.id != b.id and is_before(a.id, b.id)) },
+    less = (a, b) { a.began > b.began or (a.began == b.began and Views.is_less(a = a.id, b = b.id)) },
   )
   return true
-}
-
-positional fn is_before(a: [u8], b: [u8]) -> bool {
-  let n = Texts.shared_prefix_length(a = a, b = b)
-  return (a[n] else 0) < (b[n] else 0)
 }
 
 positional fn tell_line(m: &Program.Program, s: Records.Status) {
   let what = if s.state == .running then s.activity else if s.error != "" then s.error else s.message
   let own = Texts.trimmed(what)
   let short = m.room.copy(own[0..Readings.cut(own, 80)])
-  for i in 0..length(short) { if short[i] < ' ' { short[i] = ' ' } }
+  Texts.blank_controls(&short)
   Console.write(m.room.joined([
     s.id,
     "  ",
@@ -689,11 +681,11 @@ positional fn asked(m: &Program.Program, path: [u8], words: [u8]) -> Said {
   let all = stack(Lists.List([u8]))
   let rest = stack(Texts.Cursor(rest = words))
   while rest.rest != "" bound 64 { m.room.push(&all, rest.read_part(' ')) }
-  let said = stack(Lists.List(u8))
   let order = Children.Order(path = path, output = .pipe)
   let within = Children.Within(milliseconds = patience, bytes = 65536)
-  let end = Children.run(order, all.used(), within, &m.room, &said, stack(SystemErrors.Failure)) else { return Said() }
-  return Said(text = Texts.trimmed(said.used()), code = end.code)
+  let got = Children.output(order, all.used(), within, &m.room, stack(SystemErrors.Failure))
+  let end = got.end else { return Said() }
+  return Said(text = Texts.trimmed(got.text), code = end.code)
 }
 
 positional fn probe(m: &Program.Program, w: &Wish, store: [u8]) -> u32 {

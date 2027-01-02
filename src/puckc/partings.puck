@@ -135,8 +135,7 @@ export positional fn tell(m: &Shell.Shell, map: &Located.Map, one: [u8], other: 
 // Do not rename an ordinary byte field called population beside another field.
 positional fn word_name(byte: [u8], word: [u8]) -> [u8] {
   let base = byte[0..sat(length(byte) - length(".population"))]
-  if not Texts.starts_with(text = word, front = base) { return byte }
-  let tail = word[length(base)..] else ""
+  let tail = Texts.without_start(text = word, front = base) else { return byte }
   return if tail == ".slot" or tail == ".generation" then word else byte
 }
 

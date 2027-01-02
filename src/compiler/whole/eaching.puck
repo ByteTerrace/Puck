@@ -43,12 +43,10 @@ const most_bytes: u64 = 1 << 40
 // [long_commands] takes longer, and of two with as many the longer file does.
 positional fn weight_of(text: [u8]) -> u64 {
   var long: u64 = 0
-  var rest = text
-  while length(rest) > 0 bound greatest(u32) {
-    let end = Texts.end_of_part(rest, '\n')
-    let line = rest[0..end]
+  let lines = stack(Texts.Cursor(rest = text))
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_part('\n')
     for front in long_commands { if Texts.starts_with(text = line, front = front) { long = sat(long + 1) } }
-    rest = rest[end + 1..] else ""
   }
   return sat(min(long, most_long) * most_bytes + min(length(text), most_bytes - 1))
 }
@@ -149,7 +147,7 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
         return 2
       }
     } else if Shell.is_file(path) {
-      let is_page = length(path) > 3 and (path[(length(path) - 3)..]) == ".md"
+      let is_page = Texts.ends_with(text = path, end = ".md")
       if is_page { m.room.push(&pages, Shell.Path(text = path)) } else { m.room.push(&files, Shell.Path(text = path)) }
     } else {
       Shell.warn(m.room.joined(["puckc: file or directory not found: ", one.text, "\n"]))
@@ -241,22 +239,21 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
         wrap(wrong += 1)
         continue
       }
-      if Texts.find(text = said, part = Sourcing.untold) != none { wrap(halves += 1) }
-      if Texts.find(text = said, part = Examining.untried_here) != none { wrap(untried += 1) }
-      if Texts.find(text = said, part = Examining.unended_here) != none { wrap(unended += 1) }
-      if Texts.find(text = said, part = Examining.unpaired_here) != none { wrap(unpaired += 1) }
-      if Texts.find(text = said, part = Examining.unread_here) != none { wrap(unread += 1) }
-      if Texts.find(text = said, part = Examining.one_way_here) != none { wrap(partial += 1) }
-      if Texts.find(text = said, part = Examining.in_part_here) != none { wrap(parted += 1) }
+      if Texts.contains(text = said, part = Sourcing.untold) { wrap(halves += 1) }
+      if Texts.contains(text = said, part = Examining.untried_here) { wrap(untried += 1) }
+      if Texts.contains(text = said, part = Examining.unended_here) { wrap(unended += 1) }
+      if Texts.contains(text = said, part = Examining.unpaired_here) { wrap(unpaired += 1) }
+      if Texts.contains(text = said, part = Examining.unread_here) { wrap(unread += 1) }
+      if Texts.contains(text = said, part = Examining.one_way_here) { wrap(partial += 1) }
+      if Texts.contains(text = said, part = Examining.in_part_here) { wrap(parted += 1) }
       // These are no JSON, so they are taken out and told with those of the other files.
       let kept = stack(Lists.List(u8))
       let lines = stack(Texts.Cursor(rest = said))
       while lines.rest != "" bound greatest(u32) {
         let line = lines.read_part('\n')
-        if Texts.starts_with(text = line, front = Expectations.not_run) {
+        if let which = Texts.without_start(text = line, front = Expectations.not_run) {
           wrap(missed += 1)
           let path = m.shown((own.used()[k] else Shell.Path()).text)
-          let which = line[length(Expectations.not_run)..] else ""
           m.room.push_all(&unrun, m.room.joined(["  ", path, ": ", which, "\n"]))
         } else {
           m.room.push_all(&kept, line)
@@ -274,12 +271,11 @@ export positional fn check(m: &Shell.Shell, paths: [Shell.Path], json: bool, tri
       }
       Shell.say(m.shown((own.used()[k] else Shell.Path()).text))
       Shell.say(":\n")
-      while length(said) > 0 bound greatest(u32) {
-        let end = Texts.end_of_part(said, '\n')
+      let shown = stack(Texts.Cursor(rest = said))
+      while shown.rest != "" bound greatest(u32) {
         Shell.say("  ")
-        Shell.say(said[0..end])
+        Shell.say(shown.read_part('\n'))
         Shell.say("\n")
-        said = said[end + 1..] else ""
       }
       // What says that something is wrong with the sources ends with 1, and every other end is a fault.
       if not one.is_ran or one.code > 2 {

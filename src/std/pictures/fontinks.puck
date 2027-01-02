@@ -13,6 +13,7 @@
 module FontInks
 import Fonts
 import TextLayouts
+import Vectors
 
 // The byte of the outline.
 const outline: u32 = 128
@@ -147,9 +148,9 @@ export fn distance(at: Tx2, cell: u32x4, read: fn(n: u32) -> u32) -> Tx2 where T
   let lower_right: Tx4 = channels(word = read(n = wrap(low + right)))
   let upper_left: Tx4 = channels(word = read(n = wrap(upper + i)))
   let upper_right: Tx4 = channels(word = read(n = wrap(upper + right)))
-  let below = lower_left + (lower_right - lower_left) * to_right
-  let above = upper_left + (upper_right - upper_left) * to_right
-  let found = below + (above - below) * to_up
+  let below = Vectors.lerp(a = lower_left, b = lower_right, t = to_right)
+  let above = Vectors.lerp(a = upper_left, b = upper_right, t = to_right)
+  let found = Vectors.lerp(a = below, b = above, t = to_up)
   let median = max(min(found.x, found.y), min(max(found.x, found.y), found.z))
   return ((median - T(outline)) * band / T(outline), (found.w - T(outline)) * band / T(outline))
 }

@@ -30,6 +30,7 @@ import Edges
 import Exacts
 import Grammar
 import Growable
+import Integers
 import Lists
 import Maps
 import Modules
@@ -451,7 +452,7 @@ positional fn put_lies(room: &Supplies.Supply, to: &Lists.List(u8), lies: [Summa
     nth = one.next
     let said = stack(Lists.List(u8))
     room.push(&said, u8(one.how))
-    for way in stack([one.view, one.source]) { room.push_bytes(&said, way) }
+    room.push_each_bytes(&said, stack([one.view, one.source]))
     room.push(&rows, said.used())
   }
   room.sort(items = &rows.used(), less = (a, b) { Views.is_less(a = a, b = b) })
@@ -591,7 +592,7 @@ positional fn addresses_in(t: &Types.Table, room: &Supplies.Supply, type: u32) -
   let all = stack(Lists.List(bool))
   for one in t.atoms(cell) {
     let is = t.row(one).is
-    for _ in 0..max(is.lanes, 1) { room.push(&all, is.form == .reference or is.form == .owner) }
+    room.push_repeated(&all, is.form == .reference or is.form == .owner, max(is.lanes, 1))
   }
   return all.used()
 }
@@ -779,11 +780,11 @@ export positional fn keep_proof(c: &Writing.Writer, cache: &BuildCaches.Cache, n
   let noted = c.loose.used()[u64(from)..] else []
   // Above the step stand a 1, which says that a call follows, and the limits that the search for its depth stopped at.
   for one in noted {
-    var tag: u64 = 1
+    var tag: u32 = 1
     if one.cuts & .joined != .none { tag = tag | 0x100 }
     if one.cuts & .spent != .none { tag = tag | 0x200 }
     if one.cuts & .choices != .none { tag = tag | 0x400 }
-    put(&c.s.kept, &made, u64(one.step) | (tag << 32))
+    put(&c.s.kept, &made, Integers.u64_of(high = tag, low = one.step))
   }
   // A result with nothing in it is still one.
   put(&c.s.kept, &made, 2u64 << 32)

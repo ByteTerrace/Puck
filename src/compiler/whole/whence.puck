@@ -136,13 +136,7 @@ positional fn follow(
     room.push(&n.named, Named(unit = home, node = at))
     // What it is made of stands behind its `=`.
     let one = other.node(at)
-    var from = one.end
-    for t in one.first..one.end {
-      if other.tokens.token(t).kind == .Assign {
-        from = t + 1
-        break
-      }
-    }
+    let from = first(for t in one.first..one.end where other.tokens.token(t).kind == .Assign { t + 1 }) else one.end
     if n.text.count != 0 { room.push_all(&n.text, ", ") }
     if is_member {
       room.push_all(&n.text, front)

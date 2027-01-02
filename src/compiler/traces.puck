@@ -354,9 +354,7 @@ positional fn head(w: &Texts.Writer, process: u32, lane: u32 in 0..most_lanes) {
 
 // Nanoseconds as the microseconds that the format counts in, with nothing lost.
 positional fn micro(w: &Texts.Writer, nanoseconds: u64) {
-  w.write_number(nanoseconds / 1000)
-  w.write(".")
-  w.write_padded(value = nanoseconds % 1000, least = 3)
+  w.write_steps(nanoseconds, 3)
 }
 
 // Writes [text] as it stands between the quotes of JSON, or its beginning if it is longer than [longest_name].
@@ -527,8 +525,7 @@ positional fn lap(t: Trace, begun: u64, name: [u8]) {
   let time = unsafe { sat(time(at = ptr(b.time)) - begun) }
   let more = sat(b.helped - b.helped_before)
   let worked = sat(sat(time + more) - sat(waited(&b) - b.waited_before))
-  var at: u32 = 0
-  for k in 0..most_parts { if k < b.parts and b.phases[k].name != name and at == k { at = k + 1 } }
+  let at = first(for k in 0..min(b.parts, most_parts) where b.phases[k].name == name { k }) else b.parts
   let part = &b.phases[at] else { return }
   b.parts = max(b.parts, at + 1)
   part.name = name

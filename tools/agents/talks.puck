@@ -73,7 +73,7 @@ export positional fn refuse(t: &Talk) {
 }
 
 /// Puts all of [parts] behind what is to be written.
-export positional fn write(t: &Talk, parts: [[u8]]) { for one in parts { t.more.push_all(&t.out, one) } }
+export positional fn write(t: &Talk, parts: [[u8]]) { t.more.push_parts(&t.out, parts) }
 
 /// [text] in quotes, as JSON has it, in memory of [spare].
 export positional fn quoted(text: [u8], spare: &Supplies.Supply) -> [u8] {

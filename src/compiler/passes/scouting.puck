@@ -132,11 +132,6 @@ export struct Scout {
   common_calls: bool           /// and whether it makes a call there, or stops.
 }
 
-/// The bytes that a value of [type] takes in memory.
-export positional fn bytes_of(type: Pir.Type) -> u32 in 0..=32 * 255 {
-  return type.kind.bytes() * max(u32(type.lanes), 1)
-}
-
 /// Looks through [b], which calls some of the functions [known], by their symbols. Without [splits] no buffer is taken
 /// apart: who asks only what a function does to the memory of others needs no [Scout.cells], and none of the lists that
 /// they are found by.
@@ -361,10 +356,10 @@ positional fn looks(s: &Scout, room: &Supplies.Supply, b: &Pir.Body, at: u32, kn
     let value = reads[0] else { return }
     let address = reads[1] else { return }
     escapes(&s, &b, value)
-    let type = (b.values[value] else Pir.Value()).type
+    let type = b.type_of(value)
     touches(&s, &room, address, step, type, at)
     let from = s.origins[address] else { return }
-    let bytes = if from.is_fixed and step.extra.count == 0 then bytes_of(type) else 0
+    let bytes = if from.is_fixed and step.extra.count == 0 then Pir.bytes_of(type) else 0
     let place: i64 = wrap(from.at + step.number)
     room.push(&s.writes, Write(step = at, base = from.base, at = place, bytes = bytes))
     return
@@ -430,7 +425,10 @@ positional fn touches(s: &Scout, room: &Supplies.Supply, address: u32, step: Pir
   let one = &s.buffers.used()[which - 1] else { return }
   let is_write = step.op == .store
   let place: i64 = wrap(from.at + step.number)
-  let is_inside = place >= 0 and place <= most_bytes and one.bytes <= most_bytes and place + bytes_of(type) <= one.bytes
+  let is_inside = place >= 0
+      and place <= most_bytes
+      and one.bytes <= most_bytes
+      and place + Pir.bytes_of(type) <= one.bytes
   if not from.is_fixed or step.extra.count != 0 or not is_inside {
     one.is_whole = true
     return
@@ -453,7 +451,7 @@ positional fn parts(s: &Scout, room: &Supplies.Supply) {
     } else if (one.at != last.at or one.type != last.type) and one.at < end {
       if let buffer = &s.buffers.used()[one.buffer] { buffer.is_whole = true }
     }
-    end = max(end, wrap(one.at + bytes_of(one.type)))
+    end = max(end, wrap(one.at + Pir.bytes_of(one.type)))
     last = one
   }
   last = Access(buffer = nowhere)

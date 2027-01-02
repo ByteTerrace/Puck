@@ -3,6 +3,7 @@
 /// bytes.
 module RegionTrials
 import Crews
+import Multipliers
 import PresentBuffers
 
 /// The most bytes of a half.
@@ -100,7 +101,7 @@ unsafe fn work(given: ptr) -> u32 {
 }
 
 // The eight bytes from `8 * i` on of the state after the tick t.
-fn word(t: u64, i: u64) -> u64 { return wrap((t + 1) * 0x9E3779B97F4A7C15 + i * 0xD6E8FEB86659FD93) }
+fn word(t: u64, i: u64) -> u64 { return wrap((t + 1) * Multipliers.golden + i * 0xD6E8FEB86659FD93) }
 
 unsafe fn write_state(to: ptr, count: u32, t: u64) {
   for i in 0..count / 8 { store(u64, to + u64(i) * 8, word(t = t, i = i)) }

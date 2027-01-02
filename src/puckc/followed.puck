@@ -262,7 +262,7 @@ positional fn give(m: &Shell.Shell, root: [u8], to: &Lists.List(u8)) {
   let lines = stack(Texts.Cursor(rest = m.read(m.room.joined([root, Stores.plans_named])) else ""))
   while lines.rest != "" bound greatest(u32) {
     let plan = Texts.nth_part(lines.read_part('\n'), ' ', 1)
-    if plan != "" { m.room.push_all(&to, m.room.joined([(plan[0..8] else plan), " "])) }
+    if plan != "" { m.room.push_parts(&to, [(plan[0..8] else plan), " "]) }
   }
 }
 
@@ -294,10 +294,8 @@ positional fn code_text(m: &Shell.Shell, code: u32) -> [u8] {
 positional fn begin(m: &Shell.Shell, c: &Child, folder: [u8], root: [u8], more: [[u8]]) -> bool {
   c.arguments.clear()
   let words: [[u8]] = ["run", folder, "--headless", "--json", "--seed", "7", "--out", root]
-  for word in words {
-    m.room.push_all(&c.arguments, m.room.joined([word, "\0"]))
-  }
-  for word in more { m.room.push_all(&c.arguments, m.room.joined([word, "\0"])) }
+  for word in words { m.room.push_terminated(&c.arguments, word) }
+  for word in more { m.room.push_terminated(&c.arguments, word) }
   m.room.push_all(&c.arguments, m.held())
   c.program = m.room.joined([m.own_path(), "\0"])
   c.process = 0

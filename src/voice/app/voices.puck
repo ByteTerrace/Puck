@@ -7,6 +7,7 @@
 module Voices
 import Arenas
 import Bindings
+import Bits
 import Circles
 import Dates
 import CircleWire
@@ -37,6 +38,7 @@ import Surroundings
 import Texts
 import Timers
 import Utf8
+import Views
 import WholeFiles
 
 struct Room {
@@ -231,7 +233,7 @@ positional fn warn_of(own: &Room) {
 positional fn open_again(own: &Room) {
   let folder = stack([u8; 300])
   let count = own.engine.vault.folder_count
-  for i in 0..count { folder[i] = own.engine.vault.folder[i] }
+  Views.copy(to = &folder, from = own.engine.vault.folder[0..count])
   if Engines.open(&own.engine, folder[0..count]) {
     let _ = settle_in(&own)
   } else {
@@ -409,13 +411,9 @@ positional fn tend_files(own: &Room) {
   }
   let paths = stack([u8; 16384])
   let count = min(Faces.take_files(&f, &paths), 16384)
-  var at: u64 in 0..=16384 = 0
-  while at < count bound 16384 {
-    var end: u64 in 0..=16384 = at
-    while end < count and paths[end] != 0 bound 16384 { end = min(end + 1, 16384) }
-    give_file(&own, paths[at..end])
-    at = min(end + 1, 16384)
-  }
+  // Each path has a NUL behind it.
+  let given = stack(Texts.Cursor(rest = paths[0..count]))
+  while length(given.rest) > 0 bound 16384 { give_file(&own, given.read_part(0)) }
 }
 
 // Sends a file into the room that is open.
@@ -430,7 +428,7 @@ positional fn give_file(own: &Room, path: [u8]) {
   let pixels = unsafe { view_from_pointer(&[u32], own.preview, Previews.pixels_most) }
   let size = Faces.look_at(&own.face, path, &pixels)
   var called = path
-  for i in 0..length(path) { if path[i] == '/' or path[i] == '\\' { called = path[i + 1..] } }
+  if let cut = Views.last_position(items = path, matches = (c) { c == '/' or c == '\\' }) { called = path[cut + 1..] }
   let room = stack(Circles.Room)
   room = e.circle.rooms[v.room]
   Engines.take(&e.lock)
@@ -466,13 +464,13 @@ positional fn record(own: &Room) {
     path.write("Talk ")
     path.write_number(day.year)
     path.write("-")
-    put_two(&path, day.month)
+    path.write_padded(value = day.month, least = 2)
     path.write("-")
-    put_two(&path, day.day)
+    path.write_padded(value = day.day, least = 2)
     path.write(" ")
-    put_two(&path, here.hour)
+    path.write_padded(value = here.hour, least = 2)
     path.write(".")
-    put_two(&path, here.minute)
+    path.write_padded(value = here.minute, least = 2)
     if k > 0 {
       path.write(" ")
       path.write_number(k + 1)
@@ -487,11 +485,6 @@ positional fn record(own: &Room) {
   own.recorded = is_on
   if is_on { let _ = unsafe { atomic_exchange(u32, address(e.record_asks), 0) } }
   Sights.tell(&v, if is_on then "Everybody here sees that you record." else "There is no place for a recording.")
-}
-
-positional fn put_two(w: &Texts.Writer, n: u32) {
-  if n < 10 { w.write("0") }
-  w.write_number(n)
 }
 
 // Brings a file of a line into the folder for what comes from others, or shows where it lies.
@@ -516,8 +509,9 @@ positional fn take_file(own: &Room, i: u32, n: u32) {
   let front = Faces.downloads(&folder)
   let name = stack([u8; Parcels.called_most + 8])
   let called = Parcels.safe_name(a.called[0..a.called_count], &name)
+  // A point in front of all is no end of a name.
   var stem = length(called)
-  for k in 0..length(called) { if called[k] == '.' and k > 0 { stem = k } }
+  if let dot = Texts.last_position(called, '.') { if dot > 0 { stem = dot } }
   var is_there = false
   Engines.take(&e.lock)
   for k in 0..100u32 {
@@ -552,7 +546,7 @@ positional fn views_of(v: &Sights.Ui, to: &[u8; Circles.views_most]) -> u32 in 0
     let bytes = stack([u8; Docks.packed_most])
     let count = Docks.pack(d, &bytes)
     if count == 0 or at + count > Circles.views_most { return 0 }
-    for k in 0..count { to[at + k] = bytes[k] }
+    Views.copy(to = &to[at..], from = bytes[0..count])
     at = at + count
   }
   return at
@@ -580,7 +574,7 @@ positional fn tend_views(own: &Room) {
   let theirs: [u8] = c.views[0..c.views_count]
   if length(theirs) > 0 and theirs != own.views[0..own.views_count] {
     // Another device of this person has another one now.
-    for i in 0..length(theirs) { own.views[i] = theirs[i] }
+    Views.copy(to = &own.views, from = theirs)
     own.views_count = u32(length(theirs))
     let _ = take_views(&own)
     own.views_at = none
@@ -688,7 +682,7 @@ positional fn tend_world(own: &Room, is_talking: bool) {
   if f.hot != 0 {
     let hot = f.hot
     f.hot = 0
-    for i in 0..32u32 { if (hot >> i) & 1 != 0 { command(&own, i) } }
+    Bits.each(of = hot, do = (bit) { command(&own, bit) })
     v.is_new = true
   }
   if v.world_there and not Guests.is_there(&g, f) {
@@ -803,7 +797,7 @@ positional fn hear(own: &Room) {
       key { key(&own, event.code, event.value, event.time) }
       text {
         let bytes = stack([u8; 4])
-        store_text(event.value, &bytes)
+        Views.write_number(&bytes, 0, 4, wrap(u32(event.value)))
         if v.field != 0 and not own.ctrl and event.code <= 4 {
           v.by = .keys
           Sights.type_words(&v.fields[v.field], bytes[0..event.code])
@@ -850,11 +844,6 @@ positional fn hear(own: &Room) {
       else { }
     }
   }
-}
-
-positional fn store_text(value: i32, to: &[u8; 4]) {
-  let all = wrap(u32(value))
-  for i in 0..4 { to[i] = u8((all >> (8 * i)) & 255) }
 }
 
 positional fn steps_of(value: i32) -> i32 { return if value > 16000 then 1 else if value < -16000 then -1 else 0 }
@@ -1236,9 +1225,11 @@ positional fn next_target(own: &Room, back: bool) {
   let many = max(v.count, 1)
   if v.count == 0 { return }
   var at: u32 in 0..=Sights.targets_most = 0
-  for i in 0..v.count {
-    if v.targets[i].act == v.focus.act and v.targets[i].a == v.focus.a and v.targets[i].b == v.focus.b { at = i }
-  }
+  let focused: u64? = Views.last_position(
+    items = v.targets[0..v.count],
+    matches = (t) { t.act == v.focus.act and t.a == v.focus.a and t.b == v.focus.b },
+  )
+  if let i = focused { at = u32(min(i, Sights.targets_most)) }
   for _ in 0..Sights.targets_most {
     at = if back then (at + many - 1) % many else (at + 1) % many
     if at < v.count and v.targets[at].act != .edge { break }
@@ -1639,8 +1630,7 @@ positional fn talk_in(own: &Room, i: u32 in 0..Circles.rooms_most) {
 }
 
 positional fn first_blank(text: [u8]) -> u64 {
-  for i in 0..length(text) { if text[i] <= ' ' { return i } }
-  return length(text)
+  return first(for i in 0..length(text) where text[i] <= ' ') else length(text)
 }
 
 positional fn clear(v: &Sights.Ui, which: u32 in 0..6) {

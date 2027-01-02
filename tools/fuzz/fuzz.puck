@@ -190,7 +190,7 @@ positional fn understood(m: &Program.Program, wish: &Wish) -> bool {
       continue
     }
     if word == "--platform" {
-      if (all[at] else Environment.Argument()).text != "web" { return false }
+      if Environment.word(all, at) != "web" { return false }
       at += 1
       m.room.push(&wish.words, word)
       m.room.push(&wish.words, "web")
@@ -200,7 +200,7 @@ positional fn understood(m: &Program.Program, wish: &Wish) -> bool {
       m.room.push(&wish.words, word)
       continue
     }
-    let next = (all[at] else Environment.Argument()).text
+    let next = Environment.word(all, at)
     at += 1
     if next == "" { return false }
     if word == "--puckc" {

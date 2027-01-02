@@ -8,7 +8,6 @@ module Rulings
 import Bounding
 import Bounds
 import Core
-import Divisors
 import Edges
 import Proven
 import Integers
@@ -189,8 +188,7 @@ positional fn doubtful(k: &Proof.Knowledge, v: u32) -> Doubt? {
     if own.op != .multiply and own.op != .negate and own.op != .absolute and own.op != .scale { return around }
     var factor: u32 in 0..=1 = 0
     for part in k.body.reads(own) {
-      if not any(for had in open.used() { had == part }) {
-        k.room.push(&open, part)
+      if k.room.push_new(&open, part) {
         k.room.push(&under, if own.op == .multiply then Doubt(product = value.of, factor = factor) else around)
       }
       factor = 1
@@ -269,7 +267,7 @@ positional fn missed(k: &Proof.Knowledge, own: Core.Step, a: u32, b: u32) -> Mis
   let q = k.r.unit_of(b)
   // Of units past what an end holds nobody knows what they have in common.
   if p.is_far() or q.is_far() { return .open }
-  let unit = p.quotient(Divisors.common(p, q)).times(q)
+  let unit = p.quotient(Edges.common_divisor(p, q)).times(q)
   let lanes: u32 = min(u32(Proof.row(&k, k.body.value(a).type).is.lanes), 4)
   var found: Missed = .nothing
   for nth in 0..max(lanes, 1) {
@@ -312,7 +310,7 @@ positional fn is_stored(k: &Proof.Knowledge, v: u32, due: Edges.End) -> bool {
 positional fn is_whole_steps(s: &Relations.Sum, unit: Edges.End, due: Edges.End) -> bool {
   if s.is_far { return false }
   // So many steps of the formula are the least that fall on whole ones: 1 for whole numbers, and 5 for tenths.
-  let by = unit.quotient(Divisors.common(unit, due)).held() else { return false }
+  let by = unit.quotient(Edges.common_divisor(unit, due)).held() else { return false }
   if by < 2 { return by == 1 }
   return s.plus % by == 0 and all(for term in s.used() { term.times % by == 0 })
 }

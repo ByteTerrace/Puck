@@ -133,8 +133,8 @@ positional fn look(t: &Times, m: &Shell.Shell, p: &Consoling.Place) -> bool {
   let each = clamp(told_each / max(bytes, 1), 1, u64(Consoles.steps_most / ways))
   let script = stack(Lists.List(u8))
   for _ in 0..each {
-    t.room.push_all(&script, t.room.joined(["step(1, world = ", fastest, ")\n"]))
-    for one in t.sources.used() { t.room.push_all(&script, t.room.joined([one.says, "\n"])) }
+    t.room.push_parts(&script, ["step(1, world = ", fastest, ")\n"])
+    for one in t.sources.used() { t.room.push_parts(&script, [one.says, "\n"]) }
   }
   while Os.times_asked() == 0 unbounded {
     let mark = m.arena.mark()

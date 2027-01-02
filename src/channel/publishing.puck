@@ -16,6 +16,7 @@ import Release
 import Sha256
 import CodeSigning
 import Texts
+import Views
 
 // How often a head is put anew after others changed it, and how often one try puts it: the second time with the
 // certificate, the third with what else the server lacks.
@@ -57,13 +58,7 @@ export fn ask(
   to: &Answer,
 ) -> bool {
   let text = stack(Lists.List(u8))
-  m.room.push_all(&text, method)
-  m.room.push_all(&text, " ")
-  m.room.push_all(&text, target)
-  m.room.push_all(&text, " HTTP/1.1\r\nHost: ")
-  m.room.push_all(&text, p.server)
-  m.room.push_all(&text, "\r\n")
-  m.room.push_all(&text, headers)
+  m.room.push_parts(&text, [method, " ", target, " HTTP/1.1\r\nHost: ", p.server, "\r\n", headers])
   if method == "PUT" {
     m.room.push_all(&text, "Content-Length: ")
     m.room.push_number(&text, length(body))
@@ -102,14 +97,9 @@ positional fn read_answer(p: &Publisher, m: &Program.Program, method: [u8], to: 
 /// Says which request failed, and how. Returns `false`.
 export positional fn failed(m: &Program.Program, method: [u8], target: [u8], a: &Answer) -> bool {
   let to = stack(Lists.List(u8))
-  m.room.push_all(&to, "puck-channel: `")
-  m.room.push_all(&to, method)
-  m.room.push_all(&to, " ")
-  m.room.push_all(&to, target)
-  m.room.push_all(&to, "` failed with ")
+  m.room.push_parts(&to, ["puck-channel: `", method, " ", target, "` failed with "])
   m.room.push_number(&to, a.status)
-  m.room.push_all(&to, "\n")
-  m.room.push_all(&to, a.body)
+  m.room.push_parts(&to, ["\n", a.body])
   Console.write_error(to.used())
   return false
 }
@@ -130,8 +120,7 @@ export positional fn publish(p: &Publisher, m: &Program.Program, products: &[Pro
   if not Keys.public_key(p.secret, key) or key != signer.key { return refused("the certificate is for another key") }
   let head_path = m.room.joined(["/c/", p.channel, "/head"])
   // The hosts as they were given: the version of each try goes into them anew.
-  let given: &[Product] = m.room.zeros(length(products))
-  for i in 0..length(products) { given[i] = products[i] else { break } }
+  let given: &[Product] = m.room.copy(products)
   for _ in 0..head_rounds {
     let head = stack(Answer)
     if not p.ask(m = &m, method = "GET", target = head_path, headers = "", body = "", to = &head) { return false }
@@ -150,9 +139,7 @@ export positional fn publish(p: &Publisher, m: &Program.Program, products: &[Pro
         let was = given[i] else { break }
         one.bytes = p.host(&m, &parent, parent_name, was.bytes, &stamping) else { return false }
       }
-      let hash = stack([u8; 32])
-      Sha256.hash(data = one.bytes, out = hash)
-      one.digits = m.room.hex(hash)
+      one.digits = Papers.digest_text(&m.room, one.bytes)
     }
     let text = p.manifest(&m, &parent, parent_name, products) else { return refused("the system makes no signature") }
     let own = stack(Release.Manifest)
@@ -171,21 +158,15 @@ export positional fn publish(p: &Publisher, m: &Program.Program, products: &[Pro
       if swap.status != u32(HttpMessages.Status.conflict) or turn == head_tries - 1 { break }
       if not p.supply(&m, products, m.room.hex(own.signer), swap.body) { return false }
     }
-    let name = stack([u8; 32])
-    Sha256.hash(data = text, out = name)
-    let digits = m.room.hex(name)
+    let digits = Papers.digest_text(&m.room, text)
     // It can be there although an earlier answer got lost.
     let is_there = swap.status == u32(HttpMessages.Status.precondition_failed)
         and swap.tag == m.room.joined(["\"", digits, "\""])
     if swap.status == u32(HttpMessages.Status.ok) or swap.status == u32(HttpMessages.Status.created) or is_there {
       let to = stack(Lists.List(u8))
-      m.room.push_all(&to, "channel ")
-      m.room.push_all(&to, p.channel)
-      m.room.push_all(&to, " head ")
+      m.room.push_parts(&to, ["channel ", p.channel, " head "])
       m.room.push_number(&to, own.sequence)
-      m.room.push_all(&to, " ")
-      m.room.push_all(&to, digits)
-      m.room.push_all(&to, "\n")
+      m.room.push_parts(&to, [" ", digits, "\n"])
       Console.write(to.used())
       return true
     }
@@ -230,13 +211,9 @@ positional fn manifest(
   products: &[Product],
 ) -> [u8]? {
   let to = stack(Lists.List(u8))
-  m.room.push_all(&to, "puck-release 1\nchannel ")
-  m.room.push_all(&to, p.channel)
-  m.room.push_all(&to, "\nsequence ")
+  m.room.push_parts(&to, ["puck-release 1\nchannel ", p.channel, "\nsequence "])
   m.room.push_number(&to, sat(parent.sequence + 1))
-  m.room.push_all(&to, "\nparent ")
-  m.room.push_all(&to, m.room.hex(parent_name))
-  m.room.push_all(&to, "\n")
+  m.room.push_parts(&to, ["\nparent ", m.room.hex(parent_name), "\n"])
   for kind in kinds {
     // A line sorts as its name does, since a space sorts before all that a name can have.
     let lines = stack(Lists.List(Papers.Line))
@@ -255,9 +232,7 @@ positional fn manifest(
     let sorted = &lines.used()
     Papers.sort(&m.room, &sorted)
     for one in sorted {
-      m.room.push_all(&to, kind)
-      m.room.push_all(&to, " ")
-      m.room.push_all(&to, one.text)
+      m.room.push_parts(&to, [kind, " ", one.text])
     }
   }
   let lines = stack(Lists.List(Papers.Line))
@@ -274,18 +249,9 @@ positional fn manifest(
   }
   let sorted = &lines.used()
   Papers.sort(&m.room, &sorted)
-  var last: [u8] = ""
-  for one in sorted {
-    if one.text == last { continue }
-    last = one.text
-    m.room.push_all(&to, "object ")
-    m.room.push_all(&to, one.text)
-  }
-  let signer = stack([u8; 32])
-  Sha256.hash(data = p.certificate, out = signer)
-  m.room.push_all(&to, "signer ")
-  m.room.push_all(&to, m.room.hex(signer))
-  m.room.push_all(&to, "\n")
+  let kept = Views.drop_repeats(items = sorted, same = (a, b) { a.text == b.text })
+  for one in sorted[0..kept] { m.room.push_parts(&to, ["object ", one.text]) }
+  m.room.push_parts(&to, ["signer ", Papers.digest_text(&m.room, p.certificate), "\n"])
   return Papers.signed_text(&m, to.used(), p.secret)
 }
 

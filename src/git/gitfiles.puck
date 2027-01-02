@@ -82,8 +82,7 @@ positional fn resolved(room: &Supplies.Supply, path: [u8]) -> [u8] {
   var at: u64 = 0
   var links: u32 = 0
   while at < length(now) bound greatest(u32) {
-    var end = at + 1
-    while end < length(now) and now[end] != '/' bound greatest(u32) { end += 1 }
+    let end = min(at + 1 + Texts.end_of_part(now[at + 1..], '/'), length(now))
     let front = now[0..end]
     at = end
     // A disk and a root are no links, and `C:` alone would be the folder that somebody stands in there.
@@ -179,13 +178,41 @@ export positional fn kind_at(path: [u8], why: &GitTroubles.Trouble) -> Services.
   let disk = stack(SystemErrors.Failure)
   // An empty path is one that there was no memory for.
   if path == "" {
-    let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+    let _ = GitTroubles.no_memory(&why)
     return none
   }
   if let own = FileSystem.kind_behind(path, &disk) { return own }
   if disk.kind == .absent or disk.kind == .is_no_folder { return .absent }
   let _ = GitTroubles.refuse_disk(&why, &disk)
   return none
+}
+
+/// Returns whether [a] and [b] lead to one file, also where they are spelled in different ways or go through links. A
+/// disk that gives its files no numbers cannot show it.
+export positional fn is_one_file(a: [u8], b: [u8]) -> bool {
+  let one = stack(Services.Seen)
+  let other = stack(Services.Seen)
+  let disk = stack(SystemErrors.Failure)
+  return FileSystem.look_at(a, true, &one, &disk)
+      and FileSystem.look_at(b, true, &other, &disk)
+      and one.number != 0
+      and one.number == other.number
+      and one.disk == other.disk
+}
+
+/// Returns eight bytes by chance as hexadecimal digits, for a name that nobody else has, in memory of [room]. It is
+/// empty if there is no memory. Where the system gives no such bytes, they are those of its clock.
+export positional fn random_name(room: &Supplies.Supply) -> [u8] {
+  let chance = stack([u8; 8])
+  if Startup.random(to = chance) != 0 { store(u64, chance, Startup.now()) }
+  return room.hex(chance)
+}
+
+/// Returns the number that the four bytes of [bytes] from [at] on are, the highest first, as the files of Git have it,
+/// or 0 if there are not so many.
+export positional fn big_word(bytes: [u8], at: u64) -> u32 {
+  let own = bytes[at..at + 4] else { return 0 }
+  return bswap(load(u32, own))
 }
 
 /// Says that the system refused [path], and `absent` if that is why.
@@ -369,11 +396,8 @@ export positional fn drop(l: &Lock) {
 
 /// Returns the folder that [path] lies in, whose parts have a `/` between them.
 export positional fn folder_of(path: [u8]) -> [u8] {
-  for i in 0..length(path) {
-    let at = length(path) - 1 - i
-    if path[at] == '/' { return if at == 0 then "/" else path[0..at] }
-  }
-  return "."
+  let at = Texts.last_position(path, '/') else { return "." }
+  return if at == 0 then "/" else path[0..at]
 }
 
 example { folder_of("a/b/c") == "a/b" and folder_of("/a") == "/" and folder_of("a") == "." }

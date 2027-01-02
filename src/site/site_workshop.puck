@@ -908,12 +908,12 @@ export fn hear_line(model: &Model, kind: u32, text: [u8]) {
     }
     if let problem = SiteProblems.read(line) { take_problem(&model, problem, false) }
     // The store that plays has no place for another world, or for one of another name.
-    if kind != 3 and has(line, "NOD35") { model.needs_restart = true }
+    if kind != 3 and Texts.contains(text = line, part = "NOD35") { model.needs_restart = true }
     // The world took the edit, or began.
     if kind == 1
         and Texts.starts_with(text = line, front = "world ")
-        and has(line, ": plan ")
-        and has(line, " accepted ") {
+        and Texts.contains(text = line, part = ": plan ")
+        and Texts.contains(text = line, part = " accepted ") {
       forget_stale(&model)
       model.is_building = false
     }
@@ -944,8 +944,6 @@ positional fn clear_notice(model: &Model) {
   model.can_undo = false
   model.undo_stays = false
 }
-
-positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
 
 positional fn forget_stale(model: &Model) {
   if model.is_stale { forget_problems(&model, false) }
@@ -1038,8 +1036,6 @@ positional fn has_own_file(model: Model) -> bool {
       and r.consume_prefix("/")
 }
 
-positional fn nth_line(all: [u8], n: u32) -> [u8] { return Texts.nth_part(all, '\n', n) }
-
 positional fn take_name(model: &Model, text: [u8]) {
   let name = Texts.without_end(text = text, end = ".puck") else text
   model.name.set(name)
@@ -1100,7 +1096,7 @@ export fn hear_manage(model: &Model, action: [u8], path: [u8]) {
   if action != "rename" and action != "delete" { return }
   model.from.set(path)
   if not has_own_file(model) or model.from.shown() != path { return }
-  if action == "delete" and not has(model.panel.files.shown(), "\n") { return }
+  if action == "delete" and not Texts.contains(text = model.panel.files.shown(), part = "\n") { return }
   open(&model, if action == "rename" then .name_file else .delete_file)
 }
 
@@ -1206,16 +1202,17 @@ export fn update(model: &Model, event: Event, value: [u8]) {
   model.is_sent = false
   match event {
     panel(own) { Panel.update(model = &model.panel, event = own, value = value) }
-    world(n) { go_to(&model, nth_line(model.panel.worlds.shown(), n)) }
-    own_world(n) { go_to(&model, nth_line(model.own.shown(), n)) }
+    world(n) { go_to(&model, Texts.nth_part(model.panel.worlds.shown(), '\n', n)) }
+    own_world(n) { go_to(&model, Texts.nth_part(model.own.shown(), '\n', n)) }
     browse {
       model.scope.set(if value == "world" then "" else value)
       model.catalog.set("")
       model.filter.set("")
     }
     file(n) {
-      model.panel.file.set(nth_line(
+      model.panel.file.set(Texts.nth_part(
         if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown(),
+        '\n',
         n,
       ))
       model.area = .code
@@ -1465,7 +1462,7 @@ export fn says(event: Event, model: Model, say: fn(said: Said)) {
     switch_file { say(said = Said(what = .menu, file = file, text = "files")) }
     options(n) {
       let paths = if model.scope.shown() == "" then model.panel.files.shown() else model.catalog.shown()
-      say(said = Said(what = .menu, file = nth_line(paths, n), text = "options"))
+      say(said = Said(what = .menu, file = Texts.nth_part(paths, '\n', n), text = "options"))
     }
     browse { say(said = Said(what = .browses, text = model.scope.shown())) }
     file { say(said = Said(what = .shows, file = file)) }
@@ -1733,7 +1730,7 @@ positional fn files_below(
 ) depth Parts.deepest bound 3000 {
   let scope = model.scope.shown()
   while tree.lines.rest != "" and not ui.short bound 3000 {
-    let path = nth_line(tree.lines.rest, 0)
+    let path = Texts.nth_part(tree.lines.rest, '\n', 0)
     let rest = stack(Texts.Cursor(rest = path))
     if not rest.consume_prefix(parent) { break }
     // Keep the virtual worlds directory out of the tree and combine the library's common root.
@@ -1783,13 +1780,7 @@ positional fn files_below(
 }
 
 positional fn matches_file(file: [u8], filter: [u8]) -> bool {
-  let part = Texts.trimmed(filter)
-  if part == "" { return true }
-  let last = length(file) - length(part) else { return false }
-  for at in 0..=last bound greatest(u32) {
-    if Texts.is_same_word(a = file[at..at + length(part)], b = part) { return true }
-  }
-  return false
+  return Texts.find_any_case(text = file, part = Texts.trimmed(filter)) != none
 }
 
 example {

@@ -20,6 +20,7 @@
 ///
 /// Callers supply all buffers.
 module Uuids
+import ByteWords
 import Integers
 import SplitMix64
 import Texts
@@ -271,18 +272,12 @@ const back_hyphens: u64 = back_places * '-'
 
 // Process the 32 hexadecimal digits in four lanes of eight digits each. `AsciiWords.eight_hex` and `eight_nibbles`
 // handle a single lane.
-const ones: u64 = greatest(u64) / greatest(u8)
-const top: u64 = 1 << (bits(u8) - 1)
-const tops: u64 = ones << (bits(u8) - 1)
-const sevens: u64 = ~tops
-const nibbles_of_bytes: u64 = ones * 0xF
-const bytes_of_quarters: u64 = 0x00FF00FF00FF00FF
-const quarters_of_halves: u64 = 0x0000FFFF0000FFFF
+const nibbles_of_bytes: u64 = ByteWords.ones * 0xF
 const low_half: u64 = greatest(u32)
 const high_half: u64 = ~low_half
 const whole: u64 = greatest(u64)
 // Setting the ASCII case bit converts uppercase letters to lowercase.
-const small: u64 = ones * ('a' - 'A')
+const small: u64 = ByteWords.eight_times('a' - 'A')
 
 // Pack four consecutive RFC bytes of [of] into each lane, first byte lowest.
 positional fn apart(of: u128) -> u64x4 {
@@ -293,13 +288,13 @@ positional fn apart(of: u128) -> u64x4 {
 
 // Expand four bytes per lane into eight hexadecimal digits, first digit in the low byte.
 positional fn digits_of(bytes: u64x4) -> u64x4 {
-  let two = (bytes | (bytes << 16)) & quarters_of_halves
-  let four = (two | (two << 8)) & bytes_of_quarters
+  let two = (bytes | (bytes << 16)) & ByteWords.quarters_of_halves
+  let four = (two | (two << 8)) & ByteWords.bytes_of_quarters
   let nibbles = ((four >> 4) & nibbles_of_bytes) | ((four & nibbles_of_bytes) << 8)
   // For nibbles 10 through 15, add 'a' − ('0' + 10) = 39 = 32 + 4 + 2 + 1.
-  let letters = (wrap(nibbles + ones * 6) >> 4) & ones
+  let letters = (wrap(nibbles + ByteWords.ones * 6) >> 4) & ByteWords.ones
   let further = (letters << 5) | (letters << 2) | (letters << 1) | letters
-  return wrap(wrap(nibbles + ones * '0') + further)
+  return wrap(wrap(nibbles + ByteWords.eight_times('0')) + further)
 }
 
 /// Writes [of] as 32 lowercase hexadecimal digits grouped 8-4-4-4-12 with hyphens and returns [to].
@@ -400,23 +395,25 @@ positional fn read_one(text: [u8; size_of_text]) -> u128? {
       & (0, front_places * greatest(u8), back_places * greatest(u8), 0)
   // Bias each byte twice so the high bit turns on at the first allowed character and just past the last.
   // Clearing the original high bits prevents carries between bytes. Check those bits separately below.
-  let seven = all & sevens
+  let seven = all & ByteWords.others
   let letters = seven | small
   // The second bias turns the high bit on only past the range, where the first has it on too. So XOR leaves it on
   // exactly inside the range, and nothing has to be inverted.
-  let is_digit = wrap(seven + ones * (top - '0')) ^ wrap(seven + ones * ((top - 1) - '9'))
-  let is_letter = wrap(letters + ones * (top - 'a')) ^ wrap(letters + ones * ((top - 1) - 'f'))
+  let is_digit = wrap(seven + ByteWords.eight_times(ByteWords.top - '0'))
+      ^ wrap(seven + ByteWords.eight_times((ByteWords.top - 1) - '9'))
+  let is_letter = wrap(letters + ByteWords.eight_times(ByteWords.top - 'a'))
+      ^ wrap(letters + ByteWords.eight_times((ByteWords.top - 1) - 'f'))
   // A byte is bad if it is neither or had its own high bit set. Digit and hyphen errors can set the same bit. OR
   // preserves both checks. Combine the lanes in the vector register before extracting a single scalar.
-  let bad = ((((is_digit | is_letter) ^ tops) | all) & tops) | wrong
+  let bad = ((((is_digit | is_letter) ^ ByteWords.tops) | all) & ByteWords.tops) | wrong
   let two_bad = bad | (bad.z, bad.w, bad.x, bad.y)
   let any_bad = two_bad | (two_bad.y, two_bad.x, two_bad.w, two_bad.z)
   if any_bad.x != 0 { return none }
   // The low nibble gives a digit's value directly. For a letter, add nine to map A through F to 10 through 15.
-  let more = (seven >> 6) & ones
+  let more = (seven >> 6) & ByteWords.ones
   let nibbles = (seven & nibbles_of_bytes) + (more | (more << 3))
-  let two = ((nibbles << 4) | (nibbles >> 8)) & bytes_of_quarters
-  let four = (two | (two >> 8)) & quarters_of_halves
+  let two = ((nibbles << 4) | (nibbles >> 8)) & ByteWords.bytes_of_quarters
+  let four = (two | (two >> 8)) & ByteWords.quarters_of_halves
   // Combine adjacent four-byte lanes into the two halves of the UUID, first byte lowest, then reverse each half to
   // put the first byte highest.
   let bytes = four | (four >> 16)
@@ -444,7 +441,7 @@ property(of: u128, capitals: u64, at: u32 in 0..size_of_text, c: u8) {
   let was = text[at]
   text[at] = c
   let is_hyphen = any(for place in hyphens { at == place })
-  let is_hex = (c >= '0' and c <= '9') or (c >= 'a' and c <= 'f') or (c >= 'A' and c <= 'F')
+  let is_hex = Texts.hex_digit(c = c) != none
   (read(text) != none) == (if is_hyphen then c == '-' else is_hex)
   text[at] = was
   read(text[0..at]) == none
@@ -457,7 +454,7 @@ property(of: u128, place: u32 in 0..4, other: u32 in 0..size_of_text, c: u8) {
   let _ = write(of, &text)
   let at = hyphens[place] else { return }
   text[other] = c
-  text[at] = '-' ^ top
+  text[at] = '-' ^ ByteWords.top
   read(text) == none
 }
 

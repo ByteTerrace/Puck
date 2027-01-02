@@ -242,7 +242,7 @@ positional fn gathers(c: &Edited.Code, w: &Work) -> bool {
   let params = c.carried(at)
   // By carried value the word that its marks make.
   let words = stack(Lists.List(u32))
-  for _ in 0..count { c.room.push(&words, nowhere) }
+  c.room.push_repeated(&words, nowhere, u64(count))
   while w.here < w.turns bound 64 {
     w.read.count = 0
     if not turn(&c, &w) { return false }

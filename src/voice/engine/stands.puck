@@ -2,8 +2,8 @@
 /// With it nothing opens a microphone and nothing is to be heard. Both go by the clock of the system, 10 ms at a time.
 module Stands
 import Durations
+import Mixes
 import SoundWays
-import Spectra
 import Surroundings
 import Timers
 
@@ -53,8 +53,8 @@ positional fn blocks_since(s: Stand) -> u64 { return time_since(s).nanoseconds /
 positional fn note(s: &Stand, left: float32, right: float32) {
   if unsafe { s.heard == null or s.heard_count + 2 > s.heard_most } { return }
   let at = unsafe { s.heard + 2 * s.heard_count }
-  unsafe { store(i16, at, i16(clamp(Spectra.nearest(left * 32767.0), -32768, 32767))) }
-  unsafe { store(i16, at + 2, i16(clamp(Spectra.nearest(right * 32767.0), -32768, 32767))) }
+  unsafe { store(i16, at, Mixes.sample16(left)) }
+  unsafe { store(i16, at + 2, Mixes.sample16(right)) }
   s.heard_count = min(s.heard_count + 2, 1 << 40)
 }
 

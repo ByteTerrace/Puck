@@ -17,7 +17,6 @@ import Pens
 import Pir
 import PirText
 import CodeNames
-import Sha256
 import Supplies
 import Targets
 import Texts
@@ -50,9 +49,7 @@ export positional fn key_of(
   room.push_all(&all, shape)
   named(&m, f.name, &all, &room)
   for symbol in keys.steps.names.met.used() { named(&m, symbol, &all, &room) }
-  let digest = stack([u8; 32])
-  Sha256.hash(data = all.used(), out = &digest)
-  return room.copy(digest)
+  return room.sha256(all.used())
 }
 
 // Puts the name of [symbol] behind [to], with its length in front.

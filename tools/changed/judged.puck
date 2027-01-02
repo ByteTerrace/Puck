@@ -285,7 +285,7 @@ positional fn is_due(table: &Table, one: Found) -> bool {
 
 positional fn says(line: [u8], code: [u8]) -> bool {
   let at = Texts.find(text = line, part = "// says ") else { return false }
-  return Texts.find(text = line[at..], part = code) != none
+  return Texts.contains(text = line[at..], part = code)
 }
 
 // The text of [name], which is one of [table].

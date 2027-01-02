@@ -167,9 +167,7 @@ export fn begins_line(of: &Tokens, index: u32) -> bool {
 /// Returns how many bytes stand before the token [index] on its line.
 export positional fn column(of: &Tokens, index: u32) -> u32 {
   let start = of.token(index = index).start
-  var line = start
-  while line > 0 and (of.source[line - 1] else 0) != '\n' bound Views.most { line = line - 1 }
-  return wrap(start - line)
+  return wrap(u32(u64(start) - Texts.line_start(of.source, start)))
 }
 
 /// Returns the bytes of the token [index] as the source has them.
@@ -328,7 +326,7 @@ positional fn past_grouped(source: [u8], from: u32, class: Class) -> u32 {
 
 // The end of the line that [from] stands in.
 positional fn line_end(source: [u8], from: u32) -> u32 {
-  return wrap(u32(from + Texts.end_of_part(source[from..] else "", '\n')))
+  return wrap(u32(Texts.line_end(source, from)))
 }
 
 // The controls that turn the direction of text, by their names in Unicode (UAX #9), some of which are first and last
@@ -609,15 +607,15 @@ positional fn escape(s: &State, quote: u8) {
   if c == 'u' and s.byte(0) == '{' {
     let digits = wrap(s.at + 1)
     s.at = past(s.source, digits, .hex)
-    var scalar: u32 = 0
-    for i in digits..s.at {
-      let digit = byte_at(s.source, i)
-      if scalar < Utf8.scalar_end { scalar = (scalar << 4) | ((digit & 15) + (if digit > '9' then 9 else 0)) }
-    }
-    if s.at > digits and s.byte(0) == '}' and scalar < Utf8.scalar_end and not Utf8.is_surrogate(scalar) {
-      s.push_scalar(scalar)
-      wrap(s.at += 1)
-      return
+    if let wide = Texts.parse_hexadecimal(text = s.source[digits..s.at]) {
+      if wide < Utf8.scalar_end and s.byte(0) == '}' {
+        let scalar = u32(wide)
+        if not Utf8.is_surrogate(scalar) {
+          s.push_scalar(scalar)
+          wrap(s.at += 1)
+          return
+        }
+      }
     }
   }
   if c == '"' or c == '\'' {
@@ -738,8 +736,7 @@ positional fn quoted(s: &State) {
 // Takes back the mistakes of single signs and numbers on the line before [at], where a string without an end begins:
 // they are more likely words of a string that ends there.
 positional fn forget_line(s: &State, at: u32) {
-  var line = at
-  while line > 0 and byte_at(s.source, line - 1) != '\n' bound Views.most { line = line - 1 }
+  let line = Texts.line_start(s.source, at)
   let _ = s.book.mistakes.remove_where((it) { it.start >= line and (it.code == .L001 or it.code == .L002) })
 }
 
@@ -869,12 +866,13 @@ positional fn no_sign(s: &State) {
 
 // Whether a `!` at [at] follows a value, so that it may mean `!=` and not `not`.
 positional fn after_value(source: [u8], at: u32) -> bool {
-  var end = at
-  while end > 0 and byte_at(source, end - 1) == ' ' bound Views.most { end = end - 1 }
-  var from = end
-  while from > 0 and is(byte_at(source, from - 1), .word) bound Views.most { from = from - 1 }
-  if from == end { return Texts.has_word(") ] \" '", source[end - 1..end] else "") }
-  return not Texts.has_word("and or not if then else while return in bound match", source[from..end] else "")
+  let before = Texts.trimmed_end_where(source[0..at] else "", (c) { c == ' ' })
+  let front = Texts.trimmed_end_where(before, (c) { is(c, .word) })
+  if length(front) == length(before) {
+    let last: [u8] = if length(before) > 0 then before[length(before) - 1..] else ""
+    return Texts.has_word(") ] \" '", last)
+  }
+  return not Texts.has_word("and or not if then else while return in bound match", before[length(front)..])
 }
 
 // ---- Bytes that no text has, and marks that turn the direction of text

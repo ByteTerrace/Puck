@@ -59,6 +59,7 @@ import Types
 import Travelling
 import Typing
 import BigIntegers
+import Views
 import Writing
 
 // How often an item is read again for code that it wanted run, each time for what hangs on the last.
@@ -302,7 +303,7 @@ positional fn checked_constants(s: &Subjects.Subject) -> bool {
 // Puts the digits of the numbers without a type into [words], which has room for those of one more item.
 positional fn room_for_digits(c: &Writing.Writer, words: &[u64]) {
   let had = c.s.m.exacts.pool
-  for k in 0..min(had.used, min(length(words), length(had.words))) { words[k] = had.words[k] else { break } }
+  Views.copy_items(to = words, from = had.words[0..min(had.used, min(length(words), length(had.words)))])
   c.s.m.exacts.pool = BigIntegers.Pool(words = words, used = had.used, full = had.full)
 }
 
@@ -310,7 +311,7 @@ positional fn room_for_digits(c: &Writing.Writer, words: &[u64]) {
 positional fn keep_digits(c: &Writing.Writer) {
   let had = c.s.m.exacts.pool
   let words: &[u64] = c.s.kept.zeros(had.used)
-  for k in 0..min(length(words), length(had.words)) { words[k] = had.words[k] else { break } }
+  Views.copy_items(to = words, from = had.words[0..min(length(words), length(had.words))])
   c.s.m.exacts.pool = BigIntegers.Pool(words = words, used = had.used, full = had.full)
 }
 

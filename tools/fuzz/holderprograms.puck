@@ -496,23 +496,12 @@ positional fn say(p: &Program, word: [u8]) {
   p.room.push_all(&p.about, word)
 }
 
-// The text [text], with [with] in place of each `$` before the sign [mark].
-positional fn put(p: &Program, text: [u8], mark: u8, with: [u8]) -> [u8] {
-  let made = stack(Lists.List(u8))
-  var skips = false
-  for i in 0..length(text) {
-    if skips {
-      skips = false
-      continue
-    }
-    if text[i] == '$' and (text[i + 1] else 0) == mark {
-      p.room.push_all(&made, with)
-      skips = true
-    } else {
-      p.room.push(&made, text[i])
-    }
-  }
-  return made.used()
+// The text [text], with [with] in place of each [mark].
+positional fn put(p: &Program, text: [u8], mark: [u8], with: [u8]) -> [u8] {
+  let most = sat(length(text) + sat(Texts.count_of(text, mark) * length(with)))
+  let made = stack(Texts.Writer(to = p.room.zeros(most)))
+  made.write_replaced(text = text, part = mark, with = with)
+  return made.written() else ""
 }
 
 positional fn body(p: &Program, text: [u8]) { p.room.push_all(&p.body, text) }
@@ -561,8 +550,8 @@ positional fn draw_lent(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
           else "in a block",
     )
   }
-  let opened = put(&p, lender.text, 'L', put(&p, lend, 'A', lender.was))
-  body(&p, put(&p, opened, 'M', lent))
+  let opened = put(&p, lender.text, "$L", put(&p, lend, "$A", lender.was))
+  body(&p, put(&p, opened, "$M", lent))
   // The block of code writes, and takes at its first run: at the second it writes what it took.
   if (how == 0 or how == 2) and d.is_so(15) {
     let runs = often[d.below(u32(length(often)))]
@@ -570,13 +559,13 @@ positional fn draw_lent(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
     if how == 2 { say(&p, "but other memory is lent") }
     body(&p, "  var later: &[u8 in 0..=3] = []\n")
     body(&p, runs)
-    body(&p, put(&p, "    soil1(m = &$W)\n", 'W', memory.was))
+    body(&p, put(&p, "    soil1(m = &$W)\n", "$W", memory.was))
     body(
       &p,
       put(
         &p,
         "    if length(later) == 0 { later = alloc([u8 in 0..=3; 8], $S) else [] }\n  })\n  let n: u32 = later[0] else 0\n",
-        'S',
+        "$S",
         lender.source,
       ),
     )
@@ -587,9 +576,9 @@ positional fn draw_lent(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
   let is_seen = Texts.find(text = lender.text, part = "Own.") == none
       and Texts.find(text = take.text, part = "Growable") == none
   let is_early = is_seen and (how == 0 or how == 2) and d.is_so(20)
-  if is_early { say(&p, "written ahead of the taking") } else { body(&p, put(&p, take.text, 'S', lender.source)) }
+  if is_early { say(&p, "written ahead of the taking") } else { body(&p, put(&p, take.text, "$S", lender.source)) }
   if how == 1 {
-    body(&p, put(&p, "  let w = alloc([u8; 8], $S) else { return false }\n", 'S', lender.source))
+    body(&p, put(&p, "  let w = alloc([u8; 8], $S) else { return false }\n", "$S", lender.source))
     say(&p, "and a block of it is written")
   }
   if how == 2 { say(&p, "but other memory is lent") }
@@ -612,9 +601,9 @@ positional fn draw_lent(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
             else "written in a block",
       )
     }
-    body(&p, put(&p, writes, 'W', written))
+    body(&p, put(&p, writes, "$W", written))
   }
-  if is_early { body(&p, put(&p, take.text, 'S', lender.source)) }
+  if is_early { body(&p, put(&p, take.text, "$S", lender.source)) }
   write_shown(&p, take.was, is_wrong)
 }
 
@@ -639,15 +628,15 @@ positional fn draw_twice(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
   )
   front(&p, "struct Desk { a: Arenas.Arena n: u32 }\n")
   body(&p, makes[which] else "")
-  body(&p, put(&p, "  $A.over(stack([u8; 96]))\n", 'A', one.source))
+  body(&p, put(&p, "  $A.over(stack([u8; 96]))\n", "$A", one.source))
   let other: [u8] = if one.source == "all[0]" then "all[1]" else "b"
   if how == 1 {
     if other == "b" { body(&p, "  let b = stack(Arenas.Arena)\n") }
-    body(&p, put(&p, "  $A.over(stack([u8; 96]))\n", 'A', other))
+    body(&p, put(&p, "  $A.over(stack([u8; 96]))\n", "$A", other))
   }
   let ground = if how == 1 then other else one.source
-  body(&p, put(&p, two.text, 'B', ground))
-  let given = p.room.joined([one.text, ", ", put(&p, two.given, 'B', ground)])
+  body(&p, put(&p, two.text, "$B", ground))
+  let given = p.room.joined([one.text, ", ", put(&p, two.given, "$B", ground)])
   // What the function does that has both names, or this one.
   let work = stack(Lists.List(u8))
   let source = if is_flat and two.text == "" then p.room.joined(["&", ground, ".source"]) else two.source
@@ -655,17 +644,17 @@ positional fn draw_twice(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
   let is_marked = how == 4 or d.is_so(30)
   if is_marked { say(&p, "back to a mark") }
   let way = if is_marked then marked[d.below(u32(length(marked)))] else ends[d.below(u32(length(ends)))]
-  let end = put(&p, way, 'W', was)
-  let mark = put(&p, "  let mark = $W.mark()\n  if mark > 1000 { return false }\n", 'W', was)
+  let end = put(&p, way, "$W", was)
+  let mark = put(&p, "  let mark = $W.mark()\n  if mark > 1000 { return false }\n", "$W", was)
   if how != 4 { p.room.push_all(&work, mark) }
   if how == 2 { p.room.push_all(&work, end) }
-  p.room.push_all(&work, put(&p, "  let x = alloc([u32; 1], $S) else { return false }\n", 'S', source))
+  p.room.push_all(&work, put(&p, "  let x = alloc([u32; 1], $S) else { return false }\n", "$S", source))
   if how == 4 {
     p.room.push_all(&work, mark)
-    p.room.push_all(&work, put(&p, "  let e = alloc([u32; 1], $S) else { return false }\n  e[0] = 9\n", 'S', source))
+    p.room.push_all(&work, put(&p, "  let e = alloc([u32; 1], $S) else { return false }\n  e[0] = 9\n", "$S", source))
   }
   if how != 2 { p.room.push_all(&work, end) }
-  p.room.push_all(&work, put(&p, "  let y = alloc([u32 in 0..=3; 1], $S) else { return false }\n", 'S', source))
+  p.room.push_all(&work, put(&p, "  let y = alloc([u32 in 0..=3; 1], $S) else { return false }\n", "$S", source))
   if how != 3 { p.room.push_all(&work, "  x[0] = 100\n") }
   p.room.push_all(
     &work,
@@ -685,14 +674,13 @@ positional fn draw_twice(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
     return
   }
   let types = p.room.joined([one.types, ", ", two.type])
-  let name = put(&p, one.text, '&', "")
   front(&p, p.room.joined(["fn work0(", types, ") -> bool {\n", work.used(), "}\n"]))
   for n in 0..deep {
     front(&p, "fn work")
     p.room.push_number(&p.front, n + 1)
     front(&p, p.room.joined(["(", types, ") -> bool { return work"]))
     p.room.push_number(&p.front, n)
-    front(&p, p.room.joined(["(", name, ", s = &s) }\n"]))
+    front(&p, p.room.joined(["(", one.text, ", s = &s) }\n"]))
   }
   body(&p, "  return work")
   p.room.push_number(&p.body, deep)
@@ -726,15 +714,20 @@ positional fn draw_outlived(p: &Program, d: &Decisions.Decisions, is_wrong: bool
   let is_named = frame <= 1 or frame == 3
   // The name of the holder where it is handed something.
   let name: [u8] = if how == 1 then "k" else if is_named then "g" else "h"
-  let own = put(&p, "  let k = stack($T)\n", 'T', holder.types)
+  let own = put(&p, "  let k = stack($T)\n", "$T", holder.types)
   let arena: [u8] = "  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 64]))\n"
-  let handed = p.room.joined(["  ", put(&p, holder.text, 'H', name), "\n"])
-  let asked = put(&p, put(&p, "  if let e = alloc([u8 in 0..=3; 8], $S) { e[0] = 3 }\n", 'S', holder.source), 'H', name)
-  let taken = put(&p, put(&p, "alloc([u8 in 0..=3; 8], $S) else { return false }\n", 'S', holder.source), 'H', "h")
+  let handed = p.room.joined(["  ", put(&p, holder.text, "$H", name), "\n"])
+  let asked = put(
+    &p,
+    put(&p, "  if let e = alloc([u8 in 0..=3; 8], $S) { e[0] = 3 }\n", "$S", holder.source),
+    "$H",
+    name,
+  )
+  let taken = put(&p, put(&p, "alloc([u8 in 0..=3; 8], $S) else { return false }\n", "$S", holder.source), "$H", "h")
   let does = p.room.joined([
     if how == 1 then own else "", if how == 2 then "" else arena, handed, if how == 1 or how == 3 then asked else ""
   ])
-  if how != 1 { body(&p, put(&p, "  let h = stack($T)\n", 'T', holder.types)) }
+  if how != 1 { body(&p, put(&p, "  let h = stack($T)\n", "$T", holder.types)) }
   if how == 2 { body(&p, arena) }
   if frame >= 4 {
     let runs = often[d.below(u32(length(often)))]
@@ -751,7 +744,7 @@ positional fn draw_outlived(p: &Program, d: &Decisions.Decisions, is_wrong: bool
       body(&p, "  var n: u32 = 0\n  var is_later = false\n")
       body(&p, runs)
       body(&p, "    let m = stack([u8; 64])\n    if is_later {\n      let y = ")
-      body(&p, put(&p, put(&p, "alloc([u8 in 0..=3; 8], $S) else []\n", 'S', holder.source), 'H', "h"))
+      body(&p, put(&p, put(&p, "alloc([u8 in 0..=3; 8], $S) else []\n", "$S", holder.source), "$H", "h"))
       body(&p, "      for k in 0..64 { m[k] = 200 }\n      n = max(n, y[0] else 0)\n    } else {\n")
       body(
         &p,
@@ -771,7 +764,7 @@ positional fn draw_outlived(p: &Program, d: &Decisions.Decisions, is_wrong: bool
     return
   }
   // What is handed on: the holder, the arena, both or none of them.
-  let holds = put(&p, "g: &$T", 'T', holder.types)
+  let holds = put(&p, "g: &$T", "$T", holder.types)
   let type: [u8] = if how == 1 then "" else if how == 2 then p.room.joined([holds, ", a: &Arenas.Arena"]) else holds
   let given: [u8] = if how == 1 then "" else if how == 2 then "g = &h, a = &a" else "g = &h"
   let on: [u8] = if how == 1 then "" else if how == 2 then "g = &g, a = &a" else "g = &g"
@@ -787,7 +780,7 @@ positional fn draw_outlived(p: &Program, d: &Decisions.Decisions, is_wrong: bool
   } else if frame == 2 or how == 1 {
     body(&p, p.room.joined(["  once(f = () {\n", does, "  })\n"]))
   } else {
-    front(&p, put(&p, "fn with(g: &$T, f: fn(g: &$T)) { f(g = &g) }\n", 'T', holder.types))
+    front(&p, put(&p, "fn with(g: &$T, f: fn(g: &$T)) { f(g = &g) }\n", "$T", holder.types))
     body(&p, p.room.joined(["  with(g = &h, f = (g) {\n", does, "  })\n"]))
   }
   if how == 1 {
@@ -827,11 +820,11 @@ positional fn draw_among(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
       "  let r = stack(",
       type,
       ")\n  for i in 0..3 { r",
-      put(&p, put(&p, open, 'I', "i"), 'A', "b"),
+      put(&p, put(&p, open, "$I", "i"), "$A", "b"),
       "  }\n"
     ]),
   )
-  let opened = put(&p, put(&p, open, 'I', if is_number then "i" else place), 'A', "a")
+  let opened = put(&p, put(&p, open, "$I", if is_number then "i" else place), "$A", "a")
   if is_block {
     if is_number { body(&p, p.room.joined(["  let i: u32 in 0..3 = ", place, "\n"])) }
     body(&p, p.room.joined(["  once(f = () {\n", arena, "r", opened, "  })\n"]))
@@ -851,7 +844,7 @@ positional fn draw_among(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
     body(&p, "  return true\n")
     return
   }
-  if how == 2 { body(&p, p.room.joined(["  r", put(&p, put(&p, open, 'I', place), 'A', "b")])) }
+  if how == 2 { body(&p, p.room.joined(["  r", put(&p, put(&p, open, "$I", place), "$A", "b")])) }
   let asked = if how == 1 then p.room.decimal((at + 1 + d.below(2)) % 3) else place
   body(
     &p,
@@ -887,9 +880,9 @@ positional fn draw_again(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
     )
   }
   let way = if is_marked then marked[d.below(u32(length(marked)))] else ends[d.below(u32(length(ends)))]
-  let end = put(&p, way, 'W', "a")
+  let end = put(&p, way, "$W", "a")
   let mark: [u8] = "  let mark = a.mark()\n  if mark > 1000 { return false }\n"
-  let take = put(&p, put(&p, "$K = alloc([u32 in 0..=3; 1], $S) else []\n", 'S', source), 'K', kept)
+  let take = put(&p, put(&p, "$K = alloc([u32 in 0..=3; 1], $S) else []\n", "$S", source), "$K", kept)
   body(&p, "  let a = stack(Arenas.Arena)\n  a.over(stack([u8; 96]))\n")
   if which == 1 { body(&p, "  let s = stack(Supplies.Supply)\n  s.open(&a.source)\n") }
   if which == 2 { body(&p, "  let s = stack(Buffers.Buffer)\n  s.over(memory = [], next = &a.source)\n") }
@@ -910,7 +903,7 @@ positional fn draw_again(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
     body(&p, p.room.joined(["    n = max(n, ", kept, "[0] else 0)\n  ", end]))
   }
   // Another block with other numbers lies where the first one lay.
-  if how != 3 { body(&p, put(&p, "    if let z = alloc([u32; 1], $S) { z[0] = 200 }\n", 'S', source)) }
+  if how != 3 { body(&p, put(&p, "    if let z = alloc([u32; 1], $S) { z[0] = 200 }\n", "$S", source)) }
   if how == 2 { body(&p, p.room.joined(["  ", end, "    ", take])) }
   body(&p, "  })\n")
   body(&p, if is_wrong then "  return n > 3\n" else "  return n <= 3\n")
@@ -951,15 +944,15 @@ positional fn draw_dirty(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
         else if wrote == 3 then "  Far.soil(m = &$W)\n"
         else if wrote == 4 then "  once(f = () { soil1(m = &$W) })\n"
         else "  let c = stack(Arenas.Arena)\n  c.over(&$W)\n  if let e = alloc([u8; 64], &c.source) { soil1(m = e) }\n"
-    if how != 2 or wrote != 5 { body(&p, put(&p, writes, 'W', memory.was)) }
+    if how != 2 or wrote != 5 { body(&p, put(&p, writes, "$W", memory.was)) }
     if wrote == 5 { say(&p, "that another arena left") }
   }
   if how == 1 {
-    body(&p, put(&p, if d.is_so(50) then "  wipe(m = &$W)\n" else "  for i in 0..96 { $W[i] = 0 }\n", 'W', memory.was))
+    body(&p, put(&p, if d.is_so(50) then "  wipe(m = &$W)\n" else "  for i in 0..96 { $W[i] = 0 }\n", "$W", memory.was))
   }
-  let opened = put(&p, lender.text, 'L', put(&p, "  $A.over($M)\n", 'A', lender.was))
-  body(&p, put(&p, opened, 'M', if how == 2 then "other" else "own"))
-  body(&p, put(&p, take.text, 'S', lender.source))
+  let opened = put(&p, lender.text, "$L", put(&p, "  $A.over($M)\n", "$A", lender.was))
+  body(&p, put(&p, opened, "$M", if how == 2 then "other" else "own"))
+  body(&p, put(&p, take.text, "$S", lender.source))
   write_shown(&p, take.was, is_wrong)
 }
 
@@ -1029,7 +1022,7 @@ positional fn draw_freed(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
         else "kept in a row",
   )
   front(&p, "struct Keeper { y: &[u32 in 0..=3] n: u32 }\nstruct Blocks { all: [&[u32 in 0..=3]; 3] }\n")
-  let take = put(&p, "alloc([u32 in 0..=3; 16], $S) else { return false }\n", 'S', heap.source)
+  let take = put(&p, "alloc([u32 in 0..=3; 16], $S) else { return false }\n", "$S", heap.source)
   let is_first = d.is_so(50)
   if is_first { body(&p, p.room.joined(["  let y = ", take])) }
   body(&p, p.room.joined([if keeping == 0 and how == 3 then "  var x = " else "  let x = ", take]))
@@ -1044,7 +1037,7 @@ positional fn draw_freed(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
     say(&p, if deep == 0 then "by two names in a call" else "by two names in calls of calls")
     if how == 1 { say(&p, "that are two blocks") }
     let types: [u8] = "(b: &[u32 in 0..=3], c: &[u32 in 0..=3], s: &Memory.Source) -> bool"
-    front(&p, p.room.joined(["fn work0", types, " {\n", put(&p, put(&p, act.text, 'S', "&s"), 'X', "b")]))
+    front(&p, p.room.joined(["fn work0", types, " {\n", put(&p, put(&p, act.text, "$S", "&s"), "$X", "b")]))
     let filled = "  let z = alloc([u32; 16], &s) else { return false }\n  for i in 0..16 { z[i] = 200 }\n"
     front(&p, filled)
     if act.name == "cut" {
@@ -1077,14 +1070,14 @@ positional fn draw_freed(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
   }
   let ended: [u8] = if keeping == 3 and d.is_so(50) then "r.all[1]" else "x"
   if route < 2 {
-    body(&p, put(&p, put(&p, act.text, 'S', heap.source), 'X', ended))
+    body(&p, put(&p, put(&p, act.text, "$S", heap.source), "$X", ended))
   } else {
     let types: [u8] = "(b: &[u32 in 0..=3], s: &Memory.Source) -> &[u32 in 0..=3]"
     front(&p, p.room.joined(["fn act1", types, " {\n", act.body, "}\n"]))
     front(&p, p.room.joined(["fn act2", types, " { return act1(b = b, s = &s) }\n"]))
     front(&p, p.room.joined(["fn act3", types, " { return act2(b = b, s = &s) }\n"]))
-    let call = put(&p, if route == 3 then "act3(b = $X, s = $S)" else "act1(b = $X, s = $S)", 'S', heap.source)
-    let does = put(&p, call, 'X', ended)
+    let call = put(&p, if route == 3 then "act3(b = $X, s = $S)" else "act1(b = $X, s = $S)", "$S", heap.source)
+    let does = put(&p, call, "$X", ended)
     say(&p, if route == 3 then "by three functions" else if route == 2 then "by a function" else "in a block")
     if route >= 4 {
       body(&p, p.room.joined(["  var g: &[u32 in 0..=3] = []\n  once(f = () { g = ", does, " })\n"]))
@@ -1105,14 +1098,14 @@ positional fn draw_freed(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
   // The second time ends what somebody else has got by then.
   if is_twice and is_wrong {
     body(&p, p.room.joined(["  let v = ", take]))
-    body(&p, put(&p, put(&p, acts[0].text, 'S', heap.source), 'X', ended))
+    body(&p, put(&p, put(&p, acts[0].text, "$S", heap.source), "$X", ended))
   }
   body(
     &p,
     put(
       &p,
       "  let z = alloc([u32; 16], $S) else { return false }\n  for i in 0..16 { z[i] = 200 }\n",
-      'S',
+      "$S",
       heap.source,
     ),
   )
@@ -1122,7 +1115,7 @@ positional fn draw_freed(p: &Program, d: &Decisions.Decisions, is_wrong: bool) {
       put(
         &p,
         "  let c = alloc([u32; 8], $S) else { return false }\n  for i in 0..8 { c[i] = 200 }\n",
-        'S',
+        "$S",
         heap.source,
       ),
     )
@@ -1202,7 +1195,7 @@ positional fn write_function(p: &Program, name: [u8], steps: [u8], form: u32) {
   if form != 0 { front(&p, "  unsafe {\n") }
   if form == 1 { front(&p, p.room.joined(["  let d = &", view, "[0]\n"])) }
   if form == 2 { front(&p, p.room.joined(["  let all = ", view, "\n  let d = &all[0]\n"])) }
-  front(&p, put(&p, steps, 'D', used))
+  front(&p, put(&p, steps, "$D", used))
   front(&p, if form != 0 then "  }\n}\n" else "}\n")
 }
 
@@ -1268,7 +1261,7 @@ positional fn draw_desk(p: &Program, d: &Decisions.Decisions, is_wrong: bool, is
   }
   body(&p, "  let d = stack(Desk)\n  d.a.over(stack([u8; 256]))\n  d.b.over(stack([u8; 256]))\n")
   body(&p, "  if not d.o.over(stack([u8; 1056])) { return false }\n")
-  body(&p, p.room.joined(["  return work", put(&p, handed(around, 0), 'D', "d"), "\n"]))
+  body(&p, p.room.joined(["  return work", put(&p, handed(around, 0), "$D", "d"), "\n"]))
 }
 
 example {
@@ -1277,7 +1270,7 @@ example {
   arena.over(bytes)
   let p = stack(Program)
   p.room.open(&arena.source)
-  put(&p, "$W.reset($W.mark(), $S)$", 'W', "all[1]") == "all[1].reset(all[1].mark(), $S)$"
+  put(&p, "$W.reset($W.mark(), $S)$", "$W", "all[1]") == "all[1].reset(all[1].mark(), $S)$"
   // A program says that it is wrong in its first line, or not at all, and in words of its own in the next.
   let d = stack(Decisions.Decisions)
   var wrong: u32 = 0

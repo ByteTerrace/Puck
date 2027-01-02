@@ -9,7 +9,6 @@ module Crowding
 import Constructing
 import Core
 import Draft
-import Lists
 import Modules
 import Operators
 import People
@@ -113,7 +112,8 @@ positional fn crowd(c: &Writing.Writer, param: Modules.Param) {
   if each == of and found.is == .place {
     Constructing.fill(&c, to, found, node)
   } else {
-    let made = if each == of then found else payload(&c, found, of)
+    // What an optional element holds, which is zeros where it is `none`.
+    let made = if each == of then found else Operators.value(&c, d.made_from(found.value, 1, of), of)
     let _ = d.put(Core.Step(op = .store, flags = .made, type = of), stack([to.value, made.value]))
   }
   let _ = People.come(&c, one, node)
@@ -168,14 +168,6 @@ positional fn element(c: &Writing.Writer, first: u32, each: u32, nth: u32, node:
   let step = Core.Step(op = .element, type = d.place_type(each, false))
   let place = Settling.place(&c, d.pure(step, stack([first, nth])), each, false)
   return if c.s.row(each).traits & .in_place != .none then place else Settling.load(&c, place, node)
-}
-
-// What the optional value [found] holds, of the type [of], which is zeros where it is `none`.
-positional fn payload(c: &Writing.Writer, found: Writing.Found, of: u32) -> Writing.Found {
-  let d = &c.draft
-  let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, (u32(k) + 1))) }
-  return Operators.value(&c, d.make(of, all.used()), of)
 }
 
 // Has the parameter [param] of [f] stand for the name that is made of the slot that was drawn for it.

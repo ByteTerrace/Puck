@@ -3,6 +3,7 @@
 ///
 /// It stops where the wall ends above its hands. Whether it gets up on the top there is for [Ledges] to say.
 module Climbs
+import Rates
 import Touches
 import Vectors
 
@@ -50,10 +51,6 @@ export struct Step {
   climb: Climb way: fixed64x3 = (0, 0, 0) work: fixed64 = 0 leapt: bool = false goes: fixed64x3 in -16..=16 = (0, 0, 0)
 }
 
-fn ticks_of(seconds: fixed64 in 0..=1, hz: u32 in 1..=most_ticks) -> u32 in 0..=most_ticks {
-  return round(seconds * hz)
-}
-
 /// Whether it can hold on to that.
 export fn can_hold(style: Style, t: Touches.Touch) -> bool {
   return t.part < 1 and t.grips and abs(t.out.z) <= style.steep + 0.001
@@ -63,7 +60,7 @@ export fn can_hold(style: Style, t: Touches.Touch) -> bool {
 export fn upwards(out: fixed64x3 in -1..=1) -> fixed64x3 in -2..=2 {
   let high: fixed64x3 = (0, 0, 1)
   let off = high - out * out.z
-  return clamp(off / max(Vectors.magnitude(v = off), 0.1), -2, 2)
+  return clamp(Vectors.unit_or_short(v = off, least = 0.1), -2, 2)
 }
 export fn rightwards(out: fixed64x3 in -1..=1) -> fixed64x3 in -2..=2 {
   let far = max(Vectors.magnitude(v = (out.x, out.y)), 0.1)
@@ -109,12 +106,13 @@ export fn step(
       return Step(climb = next)
     }
     next.ready = min(c.ready + 1, most_ticks)
-    if not takes or next.ready < ticks_of(seconds = style.after, hz = ticks_per_second) { return Step(climb = next) }
+    if not takes or next.ready < Rates.ticks(seconds = style.after, hz = ticks_per_second) { return Step(climb = next) }
     next.holds = true
     next.out = wall.out
   }
   // It holds on.
-  let free = Climb(velocity = next.velocity, rest = ticks_of(seconds = style.rests, hz = ticks_per_second))
+  let rests = clamp(Rates.ticks(seconds = style.rests, hz = ticks_per_second), 0, most_ticks)
+  let free = Climb(velocity = next.velocity, rest = rests)
   if asked.lets_go or not asked.can { return Step(climb = free) }
   if asked.stands and asked.push.y <= 0 and c.holds { return Step(climb = Climb()) }
 
@@ -124,7 +122,7 @@ export fn step(
   if starts {
     let far = Vectors.magnitude(v = asked.push)
     next.leaps = if far < 0.1 then (0, 1) else clamp(asked.push / far, -1, 1)
-    next.leap = max(ticks_of(seconds = style.leap, hz = ticks_per_second), 1)
+    next.leap = clamp(Rates.ticks(seconds = style.leap, hz = ticks_per_second), 1, most_ticks)
   }
   var goes: fixed64x2 = if next.leap != 0 then next.leaps * style.leaps else asked.push * style.speed * asked.quick
   next.leap = sat(next.leap - 1)

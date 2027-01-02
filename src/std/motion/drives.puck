@@ -80,7 +80,7 @@ export fn step(d: Drive, style: Style, asked: Wish, ticks_per_second: u32 in 1..
   let slows = asked.brakes or was.x * wanted < 0 or (wanted != 0 and abs(was.x) > abs(wanted))
   let to: fixed64 = if asked.brakes then 0 else wanted
   let most = (if slows then style.brakes else if wanted == 0 then style.rolls else style.starts) / hz
-  let along = was.x + clamp(to - was.x, -most, most)
+  let along = Vectors.approach(from = was.x, to = to, by = most)
 
   // Round: as its wheels go, and no more than the ground holds.
   let pace = clamp(abs(along), 0.001, 1024)

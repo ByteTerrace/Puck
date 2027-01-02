@@ -39,31 +39,10 @@ positional fn begin_pack(t: &GitRuns.Run, m: &Maker) {
   t.room.push_all(&m.bytes, "PACK\0\0\0\u{2}\0\0\0\0")
 }
 
-positional fn digits(t: &GitRuns.Run, id: GitIds.Id) -> [u8] {
-  return t.room.copy(GitIds.digits(id, t.r.naming, stack([u8; GitIds.most_digits])))
-}
-
 positional fn tree(t: &GitRuns.Run, entries: [GitObjects.Entry]) -> [u8] {
   let to = stack(Lists.List(u8))
   for one in entries { GitObjects.put(&t.room, &to, &stack(one), t.r.naming) }
   return to.used()
-}
-
-positional fn commit_text(t: &GitRuns.Run, tree: GitIds.Id, parent: GitIds.Id, what: [u8]) -> [u8] {
-  let before = if GitIds.is_nothing(parent) then "" else t.room.joined(stack(["parent ", digits(&t, parent), "\n"]))
-  return t.room.joined(stack([
-    "tree ",
-    digits(&t, tree),
-    "\n",
-    before,
-    "author ",
-    GitRuns.who,
-    "\ncommitter ",
-    GitRuns.who,
-    "\n\n",
-    what,
-    "\n"
-  ]))
 }
 
 // Ends the pack and gives it to the repository.
@@ -75,7 +54,7 @@ positional fn takes(
   from: &Memory.Source,
   why: &GitTroubles.Trouble,
 ) -> bool {
-  let system = unsafe { &view_from_pointer(&[Pages.System], t.system, 1)[0] }
+  let system = unsafe { &Pages.system_at(u64(t.system))[0] }
   let pack = stack(Lists.List(u8))
   let sum = stack([u8; GitIds.most_bytes])
   GitIds.write(GitIds.of_whole(t.r.naming, m.bytes.used()), t.r.naming, sum)
@@ -109,7 +88,7 @@ export positional fn all(t: &GitRuns.Run, shape: Git.Shape, from: &Memory.Source
       GitObjects.Entry(mode = .tree, name = "far", id = deep),
       GitObjects.Entry(mode = .tree, name = "near", id = GitIds.of(t.r.naming, .tree, near) else GitIds.Id())
     ]))
-  let first = commit_text(&t, GitIds.of(t.r.naming, .tree, top) else GitIds.Id(), GitIds.Id(), "first")
+  let first = t.commit_text(GitIds.of(t.r.naming, .tree, top) else GitIds.Id(), GitIds.Id(), "first")
   let tip = GitIds.of(t.r.naming, .commit, first) else GitIds.Id()
   for is_partial in stack([false, true]) {
     begin_pack(&t, &m)
@@ -168,7 +147,7 @@ positional fn works(t: &GitRuns.Run, tip: GitIds.Id, m: &Maker, from: &Memory.So
       GitObjects.Entry(mode = .tree, name = "far", id = GitIds.of(t.r.naming, .tree, far) else GitIds.Id()),
       GitObjects.Entry(mode = .tree, name = "near", id = GitIds.of(t.r.naming, .tree, near) else GitIds.Id())
     ]))
-  let second = commit_text(&t, GitIds.of(t.r.naming, .tree, top) else GitIds.Id(), tip, "second")
+  let second = t.commit_text(GitIds.of(t.r.naming, .tree, top) else GitIds.Id(), tip, "second")
   begin_pack(&t, &m)
   for text in stack([far, top]) { let _ = put(&t, &m, .tree, text) }
   let other = put(&t, &m, .commit, second)
@@ -202,11 +181,11 @@ positional fn losses(t: &GitRuns.Run, m: &Maker, from: &Memory.Source) {
   t.goes("and one that somebody did", GitTrees.write(&x, &t.r.store, &t.room, &why) != none, &why)
   let text = tree(&t, stack([GitObjects.Entry(name = "a", id = lost)]))
   let own = t.r.store.write(.tree, text, &why) else GitIds.Id()
-  let id = t.r.store.write(.commit, commit_text(&t, own, GitIds.Id(), "lost"), &why) else GitIds.Id()
+  let id = t.r.store.write(.commit, t.commit_text(own, GitIds.Id(), "lost"), &why) else GitIds.Id()
   let is_whole = GitWholes.are_whole(&t.r, [], stack([id]), &from, &why)
   t.is_refused("a commit that leads to it", is_whole, .absent, &why)
   // A commit that is missing is never a promise: the history is cut where the repository says so, and nowhere else.
   begin_pack(&t, &m)
-  let gone = put(&t, &m, .commit, commit_text(&t, own, lost, "gone"))
+  let gone = put(&t, &m, .commit, t.commit_text(own, lost, "gone"))
   t.is_refused("nor one before another", takes(&t, &m, gone, true, &from, &why), .damaged, &why)
 }

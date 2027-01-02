@@ -6,6 +6,7 @@ import Fixeds
 import Games
 import Letters
 import Pictures
+import Views
 import Wads
 
 const straight: i32 = 17
@@ -40,10 +41,10 @@ export positional fn begin(g: &Games.Game, b: &Bar) {
   b.face = 0
   b.old_health = -1
   b.is_new = true
-  for i in 0..6 { b.arms[i] = 0 }
-  for i in 0..3 { b.keys[i] = 0 }
+  b.arms = 0
+  b.keys = 0
   b.look = 0
-  for i in 0..9 { b.owned[i] = g.players[g.console].owned[i] }
+  b.owned = g.players[g.console].owned
 }
 
 positional fn pain_of(health: i32) -> i32 in 0..=32 {
@@ -224,7 +225,7 @@ export positional fn draw(g: &Games.Game, b: &Bar, of: &Wads.Files, to: &[u8; Pi
   if all {
     Pictures.draw_named(&to, &of, 0, 168, "STBAR")
     if g.net_game { Pictures.draw(&to, 143, 168, Letters.numbered(&of, "STFB", b.color, 1)) }
-    for i in 0..10240 { b.ground[i] = to[168 * 320 + i] }
+    Views.copy(to = &b.ground, from = to[168 * 320..168 * 320 + 10240])
   }
   let ammo = ammo_of[own.ready]
   number(&b, &to, &of, "STTNUM", 44, 171, 3, if ammo < 4 then own.ammo[ammo] else 1994)

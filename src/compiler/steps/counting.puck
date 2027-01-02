@@ -15,9 +15,9 @@
 /// [Widths] says how wide each number is worked out. A step that finds none for one of its own has no code
 /// ([Lowered.lack]): the check of the source should have refused it.
 module Counting
+import Bits
 import Bounds
 import Core
-import Divisors
 import Edges
 import Kinds
 import Lists
@@ -157,8 +157,7 @@ positional fn times(l: &Lowered.Lowered, x: u32, by: Edges.End) -> u32 {
 // To which power of two [by] is, if it is one.
 positional fn power_of(by: Edges.End) -> u32 in 0..256? {
   let bits = by.bits()
-  if bits == 0 or bits & wrap(bits - 1) != 0 { return none }
-  return u32(clamp(255 - i32(lzcnt(bits)), 0, 255))
+  return if Bits.is_power_of_two(x = bits) then u32(min(tzcnt(bits), 255)) else none
 }
 
 // The number [by] times the value [of], which it is made of.
@@ -409,8 +408,8 @@ positional fn lane_by_words(
       let to = (if own.op == .to_nearest then Edges.of(1) else unit).times(from.by)
       let all = limits(&l, own.type)
       let is_stored_ = own.op == .round and all.within(Bounds.full(.i64))
-      if is_stored_ and power_of(l.unit(a).quotient(Divisors.common(l.unit(a), to))) == none {
-        let g = Divisors.common(l.unit(a), to)
+      if is_stored_ and power_of(l.unit(a).quotient(Edges.common_divisor(l.unit(a), to))) == none {
+        let g = Edges.common_divisor(l.unit(a), to)
         let ratio = Ratio(
           x = nowhere,
           over = l.range(from.of),
@@ -511,7 +510,7 @@ positional fn held_long(
 // The nearest whole number to [x] times [unit] over [has], of two the even one.
 positional fn nearest_long(l: &Lowered.Lowered, x: [u32], has: Edges.End, unit: Edges.End) -> [u32] {
   if has == unit { return x }
-  let g = Divisors.common(has, unit)
+  let g = Edges.common_divisor(has, unit)
   let down = has.quotient(g)
   let n = times_long(&l, x, unit.quotient(g))
   if down == Edges.of(1) { return n }
@@ -593,11 +592,11 @@ positional fn broad(l: &Lowered.Lowered, v: u32, type: Pir.Type) -> Pir.Type {
   return if l.plain(l.body.value(v).type).lanes <= 1 then Pir.lane(of = type) else type
 }
 
-// [x] for each lane of [type].
-positional fn widened(l: &Lowered.Lowered, x: u32, type: Pir.Type) -> u32 {
+/// [x] for each lane of [type]: one that has as many lanes as it is.
+export positional fn widened(l: &Lowered.Lowered, x: u32, type: Pir.Type) -> u32 {
   if l.c.type(x).lanes == type.lanes { return x }
   let lanes = stack(Lists.List(u32))
-  for _ in 0..type.lanes { l.c.room.push(&lanes, x) }
+  l.c.room.push_repeated(&lanes, x, type.lanes)
   return l.vector(lanes.used(), type)
 }
 
@@ -971,7 +970,7 @@ positional fn nearest(
 ) -> u32 {
   let steps = if l.c.type(x).kind.is_fixed() then l.steps_of(x) else x
   if own.op == .round {
-    let g = Divisors.common(has, unit)
+    let g = Edges.common_divisor(has, unit)
     let ratio = Ratio(
       x = steps,
       over = l.range(a),
@@ -1055,7 +1054,7 @@ positional fn divided_nearest(
   unit: Edges.End,
 ) -> u32 {
   if has == unit { return x }
-  let g = Divisors.common(has, unit)
+  let g = Edges.common_divisor(has, unit)
   let up = unit.quotient(g)
   let down = has.quotient(g)
   if power_of(down) == none {
@@ -1305,7 +1304,7 @@ positional fn factor(l: &Lowered.Lowered, own: Core.Step) -> Factor {
     l.lack(l.at)
     return Factor(up = Edges.of(1), down = Edges.of(1), is_turned = false)
   }
-  let by = Divisors.common(up, down)
+  let by = Edges.common_divisor(up, down)
   return Factor(up = up.quotient(by), down = down.quotient(by), is_turned = is_turned)
 }
 
@@ -1387,7 +1386,7 @@ positional fn quotient_one(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32, 
   let is_number_ = known_.is_one() and known_.low.near() > 0
   let p = l.unit(a).times(to.by).times(if is_number_ then known_.low else Edges.of(1))
   let q = l.unit(b).times(l.unit(own.value)).times(from.by)
-  let g = Divisors.common(p, q)
+  let g = Edges.common_divisor(p, q)
   var ratio = Ratio(
     x = nowhere,
     over = l.range(from.of),
@@ -1535,7 +1534,7 @@ positional fn root_one(l: &Lowered.Lowered, own: Core.Step, a: u32, lane: u32, t
   let from = factored(&l, a)
   let square = unit.times(unit).times(from.by)
   let p = l.unit(a)
-  let g = Divisors.common(square, p)
+  let g = Edges.common_divisor(square, p)
   let up = square.quotient(g)
   let down = p.quotient(g)
   let long = Pir.single(kind = .u128)
@@ -1688,11 +1687,13 @@ positional fn reduced(l: &Lowered.Lowered, op: Core.Op, a: u32) -> u32 {
     let is_all = op == .every
     if let asked = whole_lanes(&l, inner, is_all, l.body.read(inner, 0), l.body.read(inner, 1)) { return asked }
   }
-  let x = l.one(a)
+  return across(&l, l.one(a), if op == .every then .bits_and else .bits_or)
+}
+
+// The lanes of [x], joined one after the other by [op].
+positional fn across(l: &Lowered.Lowered, x: u32, op: Pir.Op) -> u32 {
   var all = l.lane(x, 0)
-  for k in 1..max(l.c.type(x).lanes, 1) {
-    all = l.both(if op == .every then .bits_and else .bits_or, .proved, all, l.lane(x, k))
-  }
+  for k in 1..max(l.c.type(x).lanes, 1) { all = l.both(op, .proved, all, l.lane(x, k)) }
   return all
 }
 
@@ -1712,11 +1713,7 @@ positional fn compared(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u
   let lanes = l.c.type(made).lanes
   if own.value == nowhere or lanes <= 1 or l.plain(l.body.value(own.value).type).lanes > 1 { return made }
   // What is compared as a whole, as values of a type that was left open, is the same if all lanes are.
-  var whole = l.lane(made, 0)
-  for k in 1..lanes {
-    whole = l.both(if own.op == .unequal then .bits_or else .bits_and, .proved, whole, l.lane(made, k))
-  }
-  return whole
+  return across(&l, made, if own.op == .unequal then .bits_or else .bits_and)
 }
 
 positional fn compared_each(l: &Lowered.Lowered, own: Core.Step, a: u32, b: u32) -> u32 {

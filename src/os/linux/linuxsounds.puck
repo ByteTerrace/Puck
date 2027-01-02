@@ -5,6 +5,7 @@ import Bytes
 import SoundLinks
 import SoundWays
 import Texts
+import Views
 
 unsafe {
   foreign c {
@@ -132,7 +133,7 @@ unsafe {
           let is_of_that = sort == "" or sort == (if is_mic != 0 then "Input" else "Output")
           if is_of_that and own != "null" and length(own) < SoundWays.name_most {
             if number == nth {
-              for k in 0..length(own) { out.bytes[k] = own[k] }
+              Views.copy(to = &out.bytes, from = own)
               out.count = u32(length(own))
               is_found = true
             }
@@ -151,7 +152,7 @@ unsafe {
       let s = if is_mic != 0 then &w.mic else &w.speaker
       let place = stack([u64; 1])
       let wanted = stack([u8; SoundWays.name_most + 1])
-      for i in 0..s.wanted.count { wanted[i] = s.wanted.bytes[i] }
+      Views.copy(to = wanted, from = s.wanted.bytes[0..s.wanted.count])
       // SND_PCM_STREAM_CAPTURE is 1, and SND_PCM_NONBLOCK is 1. One that was chosen and is not there leaves the usual one.
       let usual: ptr = "default"
       let stream: i32 = if is_mic != 0 then 1 else 0

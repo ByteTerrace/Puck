@@ -60,6 +60,13 @@ export fn turn(lit: &[bool; wide], kind: u32 in 0..kinds, at: u32 in 0..wide) {
   }
 }
 
+/// The windows of [lit] that are on, as the bits of a row.
+export fn mask_of(lit: [bool; wide]) -> u64 {
+  var all: u64 = 0
+  for x in 0..wide { if lit[x] { all = all | (1u64 << x) } }
+  return all
+}
+
 /// What a row is worth: a point for each window that is lit as it should be, and two less for each that should be dark.
 export fn worth(lit: u64, wanted: u64) -> i32 in -128..=64 {
   return i32(popcount(lit & wanted)) - 2 * i32(popcount(lit & ~wanted))
@@ -118,8 +125,7 @@ fn value_of(lamps: u64, wanted: u64) -> i32 in -128..=64 {
 }
 
 export fn witness(offers: [u32 in 0..kinds; 3], lit: [bool; wide], wanted: u64) -> Best {
-  var lamps: u64 = 0
-  for x in 0..wide { if lit[x] { lamps = lamps | (1u64 << x) } }
+  let lamps = mask_of(lit = lit)
   var answer = Best()
   for x in 0..wide {
     for a in 0..3 {

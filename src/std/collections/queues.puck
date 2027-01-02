@@ -22,6 +22,7 @@
 /// edit that changes the default of an order and grows the queue: new slots get the new default while [Queue.empty]
 /// keeps the saved one. Equal sequences can then differ in their bytes until [clear] resets every slot.
 module Queues
+import Views
 
 /// The largest capacity `N` of a [Queue], in elements. It bounds the elements that a single [pop] moves. Longer lines
 /// belong in a population, or in [Rings] outside saved state.
@@ -112,8 +113,7 @@ export fn push_all(to: &Queue(T, N), items: [T]) -> bool where T in any, N in 1.
   // The count first, so that nothing has to outlive the loop. It is no element, so a source in this queue reads the
   // same.
   to.count = past
-  let free = &to.items[start..past]
-  for i in 0..length(items) { free[i] = items[i] }
+  Views.copy_items(to = &to.items[start..past], from = items)
   return true
 }
 
@@ -151,17 +151,14 @@ export fn drop_first(from: &Queue(T, N), count: u64) where T in any, N in 1..=mo
   let gone = min(count, held)
   if gone == 0 { return }
   let kept = held - gone
-  for i in 0..kept { from.items[i] = from.items[i + gone] }
-  // A local, so that the loop does not read [Queue.empty] again after each slot that it writes.
-  let empty = from.empty
-  for i in kept..held { from.items[i] = empty }
+  Views.copy_items(to = from.items, from = from.items[gone..held])
+  Views.fill(to = &from.items[kept..held], value = from.empty)
   from.count = u32(kept)
 }
 
 /// Removes all elements and restores every slot to [Queue.empty]. The cost is proportional to the capacity.
 export fn clear(of: &Queue(T, N)) where T in any, N in 1..=most {
-  let empty = of.empty
-  for i in 0..N { of.items[i] = empty }
+  Views.fill(to = of.items, value = of.empty)
   of.count = 0
 }
 
@@ -330,8 +327,6 @@ property(numbers: [u64; wide], from: u32 in 0..=wide, n: u32 in 0..=wide, used: 
   }
 }
 
-positional fn same(a: u32?, b: u32?) -> bool { return a == b }
-
 // Start full. After each step, derive each expected slot from the previous row, including the spare slots on a
 // failed operation. Keep the count separately so zero can be an ordinary item.
 fn agrees(q: &Queue(u32, N), steps: [u32]) -> bool where N in 1..=most {
@@ -364,11 +359,11 @@ fn agrees(q: &Queue(u32, N), steps: [u32]) -> bool where N in 1..=most {
       if past <= N { kept = past }
     } else if kind == 4 {
       let oldest: u32? = before[0..n][0] else none
-      if not same(q.pop(), oldest) { return false }
+      if q.pop() != oldest { return false }
       skip = min(n, 1)
     } else if kind == 5 {
       let gone: u32? = before[0..n][index] else none
-      if not same(q.remove(index), gone) { return false }
+      if q.remove(index) != gone { return false }
       if present { kept = n - 1 }
     } else if kind == 6 {
       if q.set(index = index, item = item) != present { return false }
@@ -391,7 +386,7 @@ fn agrees(q: &Queue(u32, N), steps: [u32]) -> bool where N in 1..=most {
       if i < kept { if q.get(i) != want { return false } } else if q.get(i) != none { return false }
     }
     let newest: u32? = q.items[i64(kept) - 1] else none
-    if not same(q.last(), newest) or q.get(kept) != none or (way < 4 and q.get(index) != none) { return false }
+    if q.last() != newest or q.get(kept) != none or (way < 4 and q.get(index) != none) { return false }
     n = kept
   }
   return true

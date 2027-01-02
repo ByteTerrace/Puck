@@ -12,6 +12,7 @@
 /// to where it rests.
 module Devices
 import Bindings
+import BitWords
 import Controls
 import PlayerDevices
 import Gamepads
@@ -23,6 +24,7 @@ import SharedWords
 import SplitMix64
 import TextInput
 import Utf8
+import Views
 
 /// What an event is.
 export enum Kind: u16 {
@@ -316,7 +318,7 @@ positional fn renew(state: &Connected) {
     }
     slot.sticks = 0
     slot.triggers = 0
-    for i in 0..contacts_most { slot.contacts.all[i] = Contact() }
+    Views.fill(to = slot.contacts.all, value = Contact())
     if k != 0 { continue }
     let keys = &state.keys
     keys.down = 0
@@ -333,11 +335,9 @@ positional fn renew(state: &Connected) {
     keys.typed = 0
     keys.missed = 0
     keys.composed_count = 0
-    for i in 0..contacts_most { keys.contacts.all[i] = Contact() }
+    Views.fill(to = keys.contacts.all, value = Contact())
     // The next one knows nothing of the layout yet.
-    for i in 0u32..Glyphs.places {
-      if keys.letters.of[i] != 0 { keys.told[i >> 6] = keys.told[i >> 6] | (1u64 << (i & 63)) }
-    }
+    for i in 0u32..Glyphs.places { if keys.letters.of[i] != 0 { BitWords.add(to = keys.told, number = i) } }
   }
 }
 
@@ -384,11 +384,8 @@ positional fn turn(state: &Connected, event: &Event) {
       or event.kind == .axis
       or (event.kind == .button and event.value != 0)
   if not comes { return }
-  var free: u32 in 0..=Focus.people = Focus.people
-  for i in 0..Focus.people {
-    let slot = &state.entries[Focus.people - 1 - i]
-    if not slot.is_here { free = Focus.people - 1 - i }
-  }
+  var free: u32 in 0..=Focus.people = first(for i in 0..Focus.people where not state.entries[i].is_here)
+      else Focus.people
   for i in 0..Focus.people { if not state.entries[i].is_here and state.entries[i].device == event.device { free = i } }
   if free >= Focus.people { return }
   let slot = &state.entries[free]
@@ -471,9 +468,7 @@ positional fn note(s: &Slot, control: u32 in 0..Controls.most, value: i32, time:
       return
     }
   } else if control >= Controls.left_trigger and control <= Controls.right_stick {
-    var last: u32? = none
-    for i in 0..s.count { if s.changes[i].control == control { last = i } }
-    if let i = last {
+    if let i = Views.last_position(items = s.changes[0..s.count], matches = (it) { it.control == control }) {
       if i >= changes_most { return }
       let was = s.changes[i].value
       if (sides(was) == sides(value) or s.count + spare_changes > changes_most) {
@@ -645,7 +640,7 @@ positional fn leave(s: &Slot) {
   s.rest_turns = 0
   s.power = .unknown
   s.charge = 0
-  for i in 0..contacts_most { s.contacts.all[i] = Contact() }
+  Views.fill(to = s.contacts.all, value = Contact())
   s.contacts.force = none
   s.is_here = false
 }
@@ -712,12 +707,9 @@ positional fn settle(c: &Contacts) {
 positional fn admits(state: &Connected, player: u32 in 0..Focus.people, event: &Event) -> bool {
   if event.code >> phase_at != u16(Phase.begin) { return true }
   let slot = &state.entries[player]
-  var count: u32 = 0
-  for i in 0..contacts_most {
-    if slot.contacts.all[i].sort != .none { count += 1 }
-    if player == 0 and state.keys.contacts.all[i].sort != .none { count += 1 }
-  }
-  if count < contacts_most { return true }
+  let own = count(for one in slot.contacts.all where one.sort != .none)
+  let screen = if player == 0 then count(for one in state.keys.contacts.all where one.sort != .none) else 0
+  if own + screen < contacts_most { return true }
   sat(slot.missed_touches += 1)
   if event.device == 0 { state.keys.contacts.force = none } else { slot.contacts.force = none }
   return false
@@ -726,14 +718,8 @@ positional fn admits(state: &Connected, player: u32 in 0..Focus.people, event: &
 // Remember the transition even if one finger lifts again before the tick.
 positional fn began_touch(keys: &Keys, sort: PlayerDevices.Sort) {
   if sort != .finger and sort != .mouse { return }
-  var fingers: u32 = 0
-  var mouse: u32 = 0
-  for i in 0..contacts_most {
-    let one = &keys.contacts.all[i]
-    if one.ended { continue }
-    if one.sort == .finger { fingers += 1 }
-    if one.sort == .mouse { mouse = 1 }
-  }
+  let fingers = count(for one in keys.contacts.all where not one.ended and one.sort == .finger)
+  let mouse: u32 = if any(for one in keys.contacts.all where not one.ended and one.sort == .mouse) then 1 else 0
   if sort == .finger and fingers == 2 { keys.second = true }
   if fingers + mouse == 2 { keys.second_with_mouse = true }
 }
@@ -815,11 +801,9 @@ positional fn type_or_point(state: &Connected, event: &Event) {
   if event.kind == .key {
     let place: u32 in 0..Controls.keys_end = event.code else { return }
     if event.value > 1 or state.focus.takes(player = 0, control = place, down = on, time = event.time) { return }
-    let nth = place >> 6
-    let bit = 1u64 << (place & 63)
-    if (keys.down[nth] & bit != 0) == on { return }
-    keys.down[nth] = keys.down[nth] ^ bit
-    if on { keys.struck[nth] = keys.struck[nth] | bit }
+    if BitWords.contains(of = keys.down, number = place) == on { return }
+    BitWords.flip(of = keys.down, number = place)
+    if on { BitWords.add(to = keys.struck, number = place) }
     slot.note(place, if on then 1 else 0, event.time)
     if on { slot.uses(.keys) }
   } else if event.kind == .pointer_button {
@@ -915,7 +899,7 @@ positional fn let_go(state: &Connected, time: u32) {
     let _ = state.focus.press(id = id, down = false, window = state.size_of(), point = (0, 0))
   }
   for place in 0u32..Controls.keys_end {
-    if (keys.down[place >> 6] >> (place & 63)) & 1 != 0 { slot.note(place, 0, time) }
+    if BitWords.contains(of = keys.down, number = place) { slot.note(place, 0, time) }
   }
   for nth in 0u32..Focus.clicks { if (keys.buttons >> nth) & 1 != 0 { slot.note(Controls.first_click + nth, 0, time) } }
   for i in 0..contacts_most {
@@ -946,10 +930,10 @@ const delete: u32 = 0x7F
 // Takes what is typed.
 positional fn write(k: &Keys, event: &Event) {
   if event.kind == .letter {
-    if event.code >= length(k.letters.of) { return }
-    k.letters.of[event.code] = u32(clamp(event.value, 0, i32(Utf8.scalar_end - 1)))
-    let word = (event.code >> 6) & 1
-    k.told[word] = k.told[word] | (1u64 << (event.code & 63))
+    let place = event.code
+    if place >= length(k.letters.of) { return }
+    k.letters.of[place] = u32(clamp(event.value, 0, i32(Utf8.scalar_end - 1)))
+    BitWords.add(to = k.told, number = place)
     return
   }
   if event.kind == .composing and event.code == 0 {
@@ -961,7 +945,7 @@ positional fn write(k: &Keys, event: &Event) {
   if event.kind == .composing {
     let one = Utf8.encode(scalar = scalar)
     if k.composed_count + one.length > composed_most { return }
-    for i in 0..one.length { k.composed[(k.composed_count + i) % composed_most] = u8((one.bytes >> (i * 8)) & 0xFF) }
+    for i in 0..one.length { k.composed[(k.composed_count + i) % composed_most] = Utf8.byte(one, i) }
     k.composed_count = min(k.composed_count + one.length, composed_most)
     return
   }
@@ -1060,10 +1044,8 @@ export fn gamepad_of(state: &Connected, player: u32 in 0..Focus.people, now: u32
     pressed = pressed | finger.pressed
     if all {
       for it in stands {
-        let word = it.key >> 6
-        let bit = 1u64 << (it.key & 63)
-        if state.keys.struck[word] & bit != 0 { pressed = pressed | it.button }
-        if state.keys.down[word] & bit == 0 { continue }
+        if BitWords.contains(of = state.keys.struck, number = it.key) { pressed = pressed | it.button }
+        if not BitWords.contains(of = state.keys.down, number = it.key) { continue }
         x = sat(x + i64(it.x) * Controls.full)
         y = sat(y + i64(it.y) * Controls.full)
         buttons = buttons | it.button
@@ -1189,13 +1171,10 @@ positional fn motion_of(s: &Slot) -> PlayerDevices.Motion {
 
 // A letter that nobody was told of yet. [rest] takes it away.
 fn next_letter(k: &Keys) -> u32 {
-  for word in 0u32..2 {
-    if k.told[word] == 0 { continue }
-    let place = (word * 64 + tzcnt(k.told[word])) & (Glyphs.places - 1)
-    let scalar = k.letters.of[place]
-    return Glyphs.told(place = place, scalar = min(scalar, Utf8.scalar_end - 1))
-  }
-  return 0
+  let lowest = BitWords.first(of = k.told) else { return 0 }
+  let place = lowest & (Glyphs.places - 1)
+  let scalar = k.letters.of[place]
+  return Glyphs.told(place = place, scalar = min(scalar, Utf8.scalar_end - 1))
 }
 
 // Tells [reader] how all controls of [player] are now, after a tick with more changes than were noted. A short press can be
@@ -1219,8 +1198,7 @@ positional fn catch_up(
   if player != 0 { return }
   let keys = &state.keys
   for place in 1u32..Controls.keys_end {
-    let is_on = (keys.down[place >> 6] >> (place & 63)) & 1 != 0
-    tells(&reader, binds, place, if is_on then 1 else 0, now)
+    tells(&reader, binds, place, if BitWords.contains(of = keys.down, number = place) then 1 else 0, now)
   }
   for nth in 0u32..Focus.clicks {
     tells(&reader, binds, Controls.first_click + nth, if (keys.buttons >> nth) & 1 != 0 then 1 else 0, now)
@@ -1300,21 +1278,12 @@ export fn words_of(state: &Connected, words: &TextInput.Text) {
     if scalar < Utf8.scalar_end and not words.type(scalar) { break }
     let _ = k.type_from()
   }
-  var count = min(k.composed_count, TextInput.composed_most)
   // What does not fit ends in front of a character.
-  for turn in 0..Utf8.longest - 1 {
-    if count > 0 and count < k.composed_count and count < composed_most and k.composed[count] & 0xC0 == 0x80 {
-      count -= 1
-    }
-  }
-  for i in 0..count { words.composed_bytes[i] = k.composed[i] }
+  let most = min(k.composed_count, TextInput.composed_most)
+  let count = min(Utf8.start_at(k.composed[0..k.composed_count], most), TextInput.composed_most)
+  Views.copy(to = words.composed_bytes, from = k.composed[0..count])
   words.composed_count = u8(count)
-  var caret = min(k.caret, count)
-  for i in 0..Utf8.longest - 1 {
-    if caret == 0 or caret >= count or caret >= composed_most or not Utf8.is_tail(k.composed[caret]) { break }
-    caret -= 1
-  }
-  words.caret = u8(caret)
+  words.caret = u8(min(Utf8.start_at(k.composed[0..count], min(k.caret, count)), count))
 }
 
 /// Forgets what was typed, where nobody wrote.
@@ -1350,11 +1319,7 @@ export fn rest(state: &Connected, player: u32 in 0..Focus.people, now: u32) {
   keys.second_with_mouse = false
   if keys.taps and wrap(now - keys.tapped_at) >= tap_holds { keys.taps = false }
   keys.contacts.settle()
-  if keys.told[0] != 0 {
-    keys.told[0] = keys.told[0] & (keys.told[0] - 1)
-  } else if keys.told[1] != 0 {
-    keys.told[1] = keys.told[1] & (keys.told[1] - 1)
-  }
+  if let lowest = BitWords.first(of = keys.told) { BitWords.remove(from = keys.told, number = lowest) }
 }
 
 // ---- Tried

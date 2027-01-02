@@ -10,8 +10,7 @@ export const names: [[u8]] = ["", "x86-64", "arm64", "web"]
 
 /// The processor with this name, or [Processor.none].
 export positional fn named(name: [u8]) -> Processor {
-  for one in stack([Processor.x86_64, .arm64, .web]) { if names[u32(one)] == name { return one } }
-  return .none
+  return first(for one in stack([Processor.x86_64, .arm64, .web]) where names[u32(one)] == name { one }) else .none
 }
 
 /// The bytes of stack that a thread has for the code of a world. The node and its helpers have some beside them.

@@ -19,6 +19,7 @@ import SoundRings
 import SoundWays
 import Texts
 import Timers
+import Views
 
 const block: u32 = Mixes.block
 
@@ -50,8 +51,6 @@ positional fn check(t: &Trial, holds: bool, what: [u8]) {
   say("\n")
 }
 
-positional unsafe fn card() -> ptr { return Cards.own() }
-
 // What the timer of the made-up card shows.
 positional fn at(nanoseconds: u64) -> Timers.Reading { return Timers.Reading(nanoseconds = nanoseconds) }
 
@@ -60,9 +59,9 @@ positional fn tick_at(c: Cards.Card) -> u64 { return min(c.now / 1000, 1 << 40) 
 
 // Begins anew, with a card that is there.
 positional fn begin(t: &Trial, hears: bool, talks: bool) -> bool {
-  let c = unsafe { &Cards.Card(card()) }
+  let c = unsafe { &Cards.Card(Cards.own()) }
   let now = c.now
-  unsafe { Bytes.fill(to = card(), value = 0, count = size(Cards.Card)) }
+  unsafe { Bytes.fill(to = Cards.own(), value = 0, count = size(Cards.Card)) }
   c.now = sat(now + 1000000000)
   c.base = c.now
   c.asks = 480
@@ -80,7 +79,7 @@ positional fn begin(t: &Trial, hears: bool, talks: bool) -> bool {
 
 // One turn of the thread that has the devices, as a node and the voice program have it.
 positional fn turn(t: &Trial, talks: bool, late: u64) {
-  let c = unsafe { &Cards.Card(card()) }
+  let c = unsafe { &Cards.Card(Cards.own()) }
   let w = &t.ways
   Cards.give_ticks(&c, &t.world, &t.tick, late)
   if let rest = SoundWays.wait(&w, at(c.now)) { Cards.go(&c, sat(c.now + min(rest.nanoseconds, 10000000))) }
@@ -92,7 +91,7 @@ positional fn turn(t: &Trial, talks: bool, late: u64) {
     if talks and Mixes.wants_voices(t.mix) {
       let left = stack([float32; block])
       let right = stack([float32; block])
-      for i in 0..block { right[i] = Cards.stamp(c) }
+      Views.fill(to = &right, value = Cards.stamp(c))
       Mixes.speak(&t.mix, left, right)
     }
     let count = t.mix.next(
@@ -109,7 +108,7 @@ positional fn turn(t: &Trial, talks: bool, late: u64) {
 }
 
 positional fn turns(t: &Trial, talks: bool, late: u64, milliseconds: u32) {
-  let c = unsafe { &Cards.Card(card()) }
+  let c = unsafe { &Cards.Card(Cards.own()) }
   let until = sat(c.now + u64(milliseconds) * 1000000)
   while c.now < until bound 1 << 24 { turn(&t, talks, late) }
 }
@@ -126,7 +125,7 @@ positional fn tell(what: [u8], t: Cards.Times) {
 // A world, with voices or without, for 20 seconds.
 positional fn plays(t: &Trial, talks: bool, one: Case) {
   check(&t, begin(&t, talks, talks), "the sound begins")
-  let c = unsafe { &Cards.Card(card()) }
+  let c = unsafe { &Cards.Card(Cards.own()) }
   c.asks = one.asks
   c.drift = one.drift
   c.rate = one.rate
@@ -165,7 +164,7 @@ positional fn plays(t: &Trial, talks: bool, one: Case) {
 
 positional fn hears(t: &Trial) {
   check(&t, begin(&t, true, true), "the sound begins")
-  let c = unsafe { &Cards.Card(card()) }
+  let c = unsafe { &Cards.Card(Cards.own()) }
   let to = stack([float32; block])
   var at: u64 = 0
   var is_whole = true
@@ -188,7 +187,7 @@ positional fn hears(t: &Trial) {
 // The device goes away and comes back.
 positional fn goes(t: &Trial) {
   let _ = begin(&t, true, true)
-  let c = unsafe { &Cards.Card(card()) }
+  let c = unsafe { &Cards.Card(Cards.own()) }
   turns(&t, true, 0, 1000)
   check(&t, t.ways.speaker.is_open and t.ways.mic.is_open, "both devices are open")
   c.is_there = false
@@ -218,7 +217,7 @@ positional fn goes(t: &Trial) {
 
 positional fn chooses(t: &Trial) {
   let _ = begin(&t, true, true)
-  let c = unsafe { &Cards.Card(card()) }
+  let c = unsafe { &Cards.Card(Cards.own()) }
   let name = stack(SoundWays.Name)
   let none = stack(SoundWays.Name)
   var count: u32 = 0
@@ -249,7 +248,7 @@ positional fn hands_on(t: &Trial) {
   unsafe { Bytes.fill(to = address(t.other), value = 0, count = size(SoundWays.Ways)) }
   unsafe { Bytes.fill(to = address(t.far), value = 0, count = size(SoundRings.Ring)) }
   let _ = CardStand.begin(&t.other)
-  let c = unsafe { &Cards.Card(card()) }
+  let c = unsafe { &Cards.Card(Cards.own()) }
   var now: u64 in 0..=1 << 60 = min(c.now, 1 << 59)
   let tick = stack([u8; 1280])
   for i in 0..320 { store(i16, tick[i * 4..][0..2], i16(i32(i))) }
@@ -309,7 +308,7 @@ positional fn hands_on(t: &Trial) {
 // A machine without a sound card.
 positional fn is_mute(t: &Trial) {
   let _ = begin(&t, false, false)
-  let c = unsafe { &Cards.Card(card()) }
+  let c = unsafe { &Cards.Card(Cards.own()) }
   c.is_there = false
   turns(&t, false, 0, 5000)
   check(&t, not t.ways.speaker.is_open and c.opens <= 12, "without a device nobody asks more than once a second")

@@ -10,6 +10,7 @@ import Letters
 import Reach
 import Rounds
 import States
+import Texts
 import Wads
 
 /// The bytes of the name of a saved game, with a zero at least behind it.
@@ -305,7 +306,7 @@ export positional fn write(g: &Games.Game, to: &[u8], name: [u8]) -> u32 {
 export positional fn name_of(from: [u8]) -> [u8]? {
   let head = from[0..name_bytes + 16] else { return none }
   if head[name_bytes..name_bytes + 11] != version[0..11] { return none }
-  return Letters.until_zero(head[0..name_bytes])
+  return Texts.nth_part(head[0..name_bytes], 0, 0)
 }
 
 /// Goes on with the saved game [from]. Returns `false` if it is none, and then changes nothing.
@@ -349,7 +350,7 @@ export positional fn read(g: &Games.Game, of: &Wads.Files, from: &[u8]) -> bool 
     Reach.put(&g, &mo)
     mo.floor_z = g.sectors[mo.sector].floor
     mo.ceiling_z = g.sectors[mo.sector].ceiling
-    if mo.player != 0 { g.players[(wrap(u32(mo.player) + 3)) & 3].thing = new }
+    if mo.player != 0 { g.players[Actors.player_of(&mo)].thing = new }
   }
   g.plats = 0
   g.ceilings = 0

@@ -1,6 +1,7 @@
 /// The file of a cartridge: 16 bytes in front of its chips that say which board it has, in the form of
 /// [iNES](https://www.nesdev.org/wiki/INES) or [NES 2.0](https://www.nesdev.org/wiki/NES_2.0).
 module DeckCartridges
+import Bits
 import Views
 
 /// The boards that the machine has. A new one comes behind the others, since a save keeps the number.
@@ -99,7 +100,7 @@ export positional fn kept_of(cartridge: Cartridge, memory: &[u8]) -> &[u8] {
 export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refusal? {
   if length(image) < header_size { return .signature }
   let h = stack([u8; header_size])
-  for i in 0..header_size { h[i] = image[i] }
+  Views.copy(to = &h, from = image[0..header_size])
   if h[0] != 'N' or h[1] != 'E' or h[2] != 'S' { return .signature }
   if h[3] != 0x1A {
     // A legacy NROM dump uses ESC instead of SUB. Require the exact unadorned layout and all
@@ -119,7 +120,7 @@ export positional fn read(image: [u8], to: &Cartridge, chosen: Mapper4?) -> Refu
   if not is_second {
     // Tools once left their names from here on, and then nothing of it says anything.
     if h[7] & 0x0C != 0 or h[9] & 0xFE != 0 or h[10] & 0xCC != 0 or any(for i in 11..16 where h[i] != 0) {
-      for i in 7..header_size { h[i] = 0 }
+      Views.clear(of = &h[7..])
     }
   } else if h[12] & 0xFC != 0 or h[14] & 0xFC != 0 or h[15] & 0x80 != 0 or (h[7] & 3 == 0 and h[13] != 0) {
     return .header
@@ -283,7 +284,7 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
   // Every program window needs a bank, including the fixed last bank of a UxROM.
   if c.programs == 0 { return false }
   let ram = u64(c.work) + c.kept
-  if not is_power(ram) and ram != 0 { return false }
+  if not Bits.is_power_of_two(x = ram) and ram != 0 { return false }
   if c.chip == .mmc6 and (ram != mmc6_ram or c.wiring == .four) { return false }
   if has_trainer and ram < 8192 { return false }
   if (c.patterns != 0 and c.drawn != 0) or c.drawn_kept > drawn_kept_most { return false }
@@ -291,7 +292,7 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
   // AxROM can decode fewer address lines. Mirror complete 1 KiB pattern windows.
   let small = c.board == .axrom and c.drawn >= 1024 and c.drawn < 8192
   if not small and (patterns < 8192 or patterns % 8192 != 0) { return false }
-  if c.drawn != 0 and not is_power(c.drawn) { return false }
+  if c.drawn != 0 and not Bits.is_power_of_two(x = c.drawn) { return false }
   return match c.board {
     plain {
       (c.programs == 16384 or c.programs == 32768 or (c.programs == nrom368 and ram == 0))
@@ -317,7 +318,7 @@ positional fn fits(c: Cartridge, has_trainer: bool) -> bool {
           and c.wiring != .four
     }
     action53 {
-      is_power(c.programs)
+      Bits.is_power_of_two(x = c.programs)
           and c.programs >= 32768
           and c.programs <= 1 << 23
           and c.drawn == 32768
@@ -365,8 +366,6 @@ example {
   image[4] = 14 << 2
   read(image, &c, none) == none
 }
-
-positional fn is_power(n: u64) -> bool { return n != 0 and popcount(n) == 1 }
 
 // The bytes of a memory by the four bits that NES 2.0 has for it.
 positional fn ram_of(shift: u8 in 0..16) -> u32 in 0..=ram_most { return if shift == 0 then 0 else 64u32 << shift }

@@ -11,14 +11,12 @@ import Bodywork
 import Core
 import Crews
 import Draft
-import Edges
 import Lists
 import Made
 import Maps
 import Modules
 import Pages
 import Purposes
-import Said
 import Subjects
 import Supplies
 import BigIntegers
@@ -68,7 +66,7 @@ unsafe fn read_some(given: ptr) -> u32 {
   let hand = &view_from_pointer(&[Hand], given, 1)[0]
   let s = &view_from_pointer(&[Shared], hand.shared, 1)[0]
   let main = &view_from_pointer(&[Writing.Writer], s.main, 1)[0]
-  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let by = &Pages.system_at(u64(s.by))[0]
   let todo = view_from_pointer([Apart], s.todo, min(s.count, most))
   let made = view_from_pointer(&[Made.Made], s.made, min(s.count, most))
   if not hand.kept.open(by = &by, first = first_bytes) or not hand.work.open(by = &by, first = first_bytes) {
@@ -246,69 +244,32 @@ positional fn taken(c: &Writing.Writer, main: &Writing.Writer, base: Made.Base, 
     let none_yet = stack(Core.Body)
     code = none_yet
   }
-  let functions = stack(Lists.List(Modules.Function))
-  let _ = c.s.kept.put_all(&functions, c.s.m.functions.used()[base.functions..] else [])
-  let params = stack(Lists.List(Modules.Param))
-  let _ = c.s.kept.put_all(&params, c.s.m.params.used()[base.params..] else [])
-  let claims = stack(Lists.List(Modules.Claim))
-  let _ = c.s.kept.put_all(&claims, c.s.m.claims.used()[base.claims..] else [])
-  let terms = stack(Lists.List(Modules.Term))
-  let _ = c.s.kept.put_all(&terms, c.s.m.terms.used()[base.terms..] else [])
-  let ends = stack(Lists.List(Modules.End))
-  let _ = c.s.kept.put_all(&ends, c.s.m.ends.used()[base.ends..] else [])
-  let constants = stack(Lists.List(Modules.Constant))
-  let _ = c.s.kept.put_all(&constants, c.s.m.constants.used()[base.constants..] else [])
-  let numbers = stack(Lists.List(Edges.End))
-  let _ = c.s.kept.put_all(&numbers, c.s.m.numbers.used()[base.numbers..] else [])
-  let steps = stack(Lists.List(Core.Step))
-  let _ = c.s.kept.put_all(&steps, code.steps)
-  let values = stack(Lists.List(Core.Value))
-  let _ = c.s.kept.put_all(&values, code.values)
-  let regions = stack(Lists.List(Core.Region))
-  let _ = c.s.kept.put_all(&regions, code.regions)
-  let operands = stack(Lists.List(u32))
-  let _ = c.s.kept.put_all(&operands, code.operands)
-  let constant_numbers = stack(Lists.List(Edges.End))
-  let _ = c.s.kept.put_all(&constant_numbers, code.numbers)
-  let ways = stack(Lists.List(Core.Way))
-  let _ = c.s.kept.put_all(&ways, code.ways)
-  let handed = stack(Lists.List(Core.Handed))
-  let _ = c.s.kept.put_all(&handed, code.handed)
-  let sets = stack(Lists.List(Writing.Set))
-  let _ = c.s.kept.put_all(&sets, c.sets.used())
-  let wants = stack(Lists.List(Subjects.Derived))
-  let _ = c.s.kept.put_all(&wants, c.s.wants.used())
-  let mistakes = stack(Lists.List(Said.Mistake))
-  let _ = c.s.kept.put_all(&mistakes, c.s.book.mistakes.used())
-  let edits = stack(Lists.List(Said.Edit))
-  let _ = c.s.kept.put_all(&edits, c.s.book.edits.used())
-  let words = stack(Lists.List(u8))
-  let _ = c.s.kept.put_all(&words, c.s.book.words.used())
+  let kept = &c.s.kept
   return Made.Made(
     is_done = true,
     at = at,
     own = own,
     code = Core.Body(
-      steps = steps.used(),
-      values = values.used(),
-      regions = regions.used(),
-      operands = operands.used(),
-      numbers = constant_numbers.used(),
-      ways = ways.used(),
-      handed = handed.used(),
+      steps = kept.copy(code.steps),
+      values = kept.copy(code.values),
+      regions = kept.copy(code.regions),
+      operands = kept.copy(code.operands),
+      numbers = kept.copy(code.numbers),
+      ways = kept.copy(code.ways),
+      handed = kept.copy(code.handed),
     ),
-    functions = functions.used(),
-    params = params.used(),
-    claims = claims.used(),
-    terms = terms.used(),
-    ends = ends.used(),
-    constants = constants.used(),
-    numbers = numbers.used(),
-    sets = sets.used(),
-    wants = wants.used(),
-    mistakes = mistakes.used(),
-    edits = edits.used(),
-    words = words.used(),
+    functions = kept.copy(c.s.m.functions.used()[base.functions..] else []),
+    params = kept.copy(c.s.m.params.used()[base.params..] else []),
+    claims = kept.copy(c.s.m.claims.used()[base.claims..] else []),
+    terms = kept.copy(c.s.m.terms.used()[base.terms..] else []),
+    ends = kept.copy(c.s.m.ends.used()[base.ends..] else []),
+    constants = kept.copy(c.s.m.constants.used()[base.constants..] else []),
+    numbers = kept.copy(c.s.m.numbers.used()[base.numbers..] else []),
+    sets = kept.copy(c.sets.used()),
+    wants = kept.copy(c.s.wants.used()),
+    mistakes = kept.copy(c.s.book.mistakes.used()),
+    edits = kept.copy(c.s.book.edits.used()),
+    words = kept.copy(c.s.book.words.used()),
     stops = c.s.m.stops,
     stops_at = c.s.m.stops_at,
   )

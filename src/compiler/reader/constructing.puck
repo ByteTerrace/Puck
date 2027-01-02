@@ -29,13 +29,6 @@ const nowhere: u32 = Writing.nowhere
 // those takes a few.
 const most_deep: u32 = 1600
 
-/// The type of what an array of arrays has in the end.
-export positional fn cell_of(c: &Writing.Writer, type: u32) -> u32 {
-  var of = type
-  while c.s.row(of).is.form == .array bound Writing.most_nested { of = c.s.row(of).is.of }
-  return of
-}
-
 /// Whether the places [a] and [b] can never be the same memory, by the way that leads to each.
 positional fn is_apart(c: &Writing.Writer, a: u32, b: u32) -> bool {
   let d = &c.draft
@@ -417,7 +410,7 @@ positional fn array_from(c: &Writing.Writer, to: Writing.Found, found: Writing.F
     return
   }
   // One value for all, also for those of the arrays in it.
-  let cell = cell_of(&c, to.type)
+  let cell = c.s.cell_of(to.type)
   let made = Settling.stored(&c, own, cell, node)
   if made == nowhere {
     if not d.is_dead { c.s.missed(node) }
@@ -478,7 +471,7 @@ export positional fn wants_member(c: &Writing.Writer, state: &Members, nth: u64)
   if c.s.row(part.type).is.form == .population { return 0 }
   if state.is_built and c.s.row(part.type).traits & .in_place != .none {
     let is = c.s.row(part.type).is
-    return Settling.wants_whole(&c, node, if is.form == .array then cell_of(&c, part.type) else part.type)
+    return Settling.wants_whole(&c, node, if is.form == .array then c.s.cell_of(part.type) else part.type)
   }
   if length(state.opens) != 0 and Opens.is_open(&c.s.desk, part.type) {
     // Where only the number of lanes is open, brackets say it, and the member the type of each lane.
@@ -604,7 +597,7 @@ export positional fn built(c: &Writing.Writer, node: u32, at: u32, home: u32, wa
   }
   var type = own.type
   // A struct that is made where one of it or `none` is due is the one that is due.
-  let due = Settling.inner_of(&c, want)
+  let due = c.s.inner_of(want)
   if own.opens != 0 {
     // `Lists.List(u32)` alone is a type, and the members say what it leaves open otherwise.
     // Where `stack` says only the name, the place has the declared type itself, which says nothing of what that leaves
@@ -688,7 +681,7 @@ export struct Holding {
 /// Begins the variant that the name behind the dot in [node] names, of the enum [named], with the arguments [args] or
 /// none.
 export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, named: u32, want: u32) -> Holding {
-  let due = Settling.inner_of(&c, want)
+  let due = c.s.inner_of(want)
   let takes = c.s.kind(node) == .Select and Opens.is_open(&c.s.desk, named)
   var type = if takes and Opens.is_one(&c.s.desk, named, due) then due else named
   if c.s.kind(node) == .Select and c.s.row(named).is.form == .choice and c.s.row(named).is.count != 0 {
@@ -713,7 +706,7 @@ export positional fn begins_variant(c: &Writing.Writer, node: u32, args: u32, na
   let state = stack(Holding(type = type))
   let d = &c.draft
   let is = c.s.row(type).is
-  let name = c.s.tree.tokens.text(Settling.last_token(&c, node))
+  let name = Naming.last_name(&c.s, node)
   if is.form != .choice {
     if c.s.is_known(type) { Naming.no_enum(&c.s, node, type) }
     state.made = c.broken()
@@ -790,7 +783,7 @@ export positional fn variant(c: &Writing.Writer, state: &Holding, given: Writing
   let made = Settling.stored(&c, value, part.type, state.one)
   if made == nowhere { return c.broken() }
   let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(part.type)) { d.room.push(&all, d.atom(made, sat(u32(k)))) }
+  d.push_atoms(made, 0, part.type, &all)
   return Operators.value(&c, d.variant(type, nth, all.used()), type)
 }
 

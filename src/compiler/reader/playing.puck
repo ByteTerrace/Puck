@@ -105,10 +105,8 @@ export positional fn matched(c: &Writing.Writer, args: u32, given: &[u32]) -> bo
   c.s.kept.push_all(&text, "(own = &own")
   for input in c.s.m.inputs.used() {
     if input.is_number { continue }
-    c.s.kept.push_all(&text, ", ")
-    c.s.kept.push_all(&text, c.s.text(input.name))
-    c.s.kept.push_all(&text, " = ")
-    c.s.kept.push_all(&text, c.s.text(input.name))
+    let name = c.s.text(input.name)
+    c.s.kept.push_parts(&text, [", ", name, " = ", name])
   }
   c.s.kept.push(&text, ')')
   c.s.tell(.T018, args, "A test takes state first, then inputs in this order: `{a}`\nplaceholder: {a}", text.used(), "")

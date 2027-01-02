@@ -36,7 +36,6 @@ import CodeNames
 import CodeReach
 import Domains
 import Effort
-import Lists
 import Pens
 import Pir
 import PirText
@@ -91,7 +90,7 @@ export positional fn front_of(room: &Supplies.Supply, by: Compiler, effort: Effo
   p.write(&room.from)
   let _ = p.word(form)
   let _ = p.long_text(by.prover)
-  for at in 0..Effort.marked { let _ = p.word(Effort.mark(effort, at)) }
+  Effort.write_marks(&p, effort)
   return if p.is_whole() then CacheDigests.digest(&room, p.text.used()) else ""
 }
 
@@ -141,7 +140,7 @@ export positional fn price_key(
 positional fn put_inputs(s: &StepKeys.Keys, i: &Domains.Inputs) {
   s.put(stack([
     i.bytes, i.leaves.count, i.items.count, i.inner.count, i.facts.count, i.names.count, i.known.count, i.most,
-    bit(i.turns) | (bit(i.filters) << 1)
+    u32(i.turns) | (u32(i.filters) << 1)
   ]))
   for one in i.leaves.used() {
     s.put(stack([
@@ -149,7 +148,7 @@ positional fn put_inputs(s: &StepKeys.Keys, i: &Domains.Inputs) {
       u32(one.type.lanes),
       u32(one.type.open),
       one.at,
-      bit(one.points),
+      u32(one.points),
       one.item,
       one.bytes
     ]))
@@ -170,12 +169,12 @@ positional fn put_inputs(s: &StepKeys.Keys, i: &Domains.Inputs) {
 // All that the prover, the trial or the weighing reads of an item: a member that one of them reads and the key lacks
 // is a stale proof.
 positional fn put_item(s: &StepKeys.Keys, one: Domains.Item) {
-  let says = bit(one.many) | (bit(one.closed) << 1) | (bit(one.chooses) << 2) | (bit(one.partial) << 3)
+  let says = u32(one.many) | (u32(one.closed) << 1) | (u32(one.chooses) << 2) | (u32(one.partial) << 3)
   // The number of a type is another one in each program. All that is asked of it stands in the other members.
   s.put(stack([says, u32(u8(one.kind)), one.at, one.tag, one.facts, one.owner, one.length_at, one.stride]))
   for number in stack([one.named, one.low, one.span]) { put_wide(&s, number) }
   for span in stack([one.known, one.names, one.element]) { put_span(&s, span) }
-  s.put(stack([bit(one.pattern != none)]))
+  s.put(stack([u32(one.pattern != none)]))
   put_wide(&s, u256((one.pattern else 0)))
 }
 
@@ -184,8 +183,6 @@ positional fn put_span(s: &StepKeys.Keys, one: Spans.Span) { s.put(stack([one.at
 positional fn put_wide(s: &StepKeys.Keys, number: u256) {
   for k in 0..8 { s.put(stack([wrap(u32(number >> (32 * k)))])) }
 }
-
-positional fn bit(is: bool) -> u32 { return if is then 1 else 0 }
 
 /// Whether something is noted under [key], also what is no answer.
 export positional fn has(b: &Book, key: [u8]) -> bool { return b.results.look(key) != none }
@@ -272,16 +269,12 @@ positional fn key_with(
   front: [u8],
   inputs: &Domains.Inputs,
 ) -> [u8] {
-  let source = stack(Lists.List(u8))
-  var rest = sample
-  while length(rest) > 0 bound nowhere {
-    let is_there = was != "" and Texts.starts_with(text = rest, front = was)
-    room.push_all(&source, if is_there then now else rest[0..1])
-    rest = rest[if is_there then length(was) else 1..] else ""
-  }
+  let bytes: &[u8] = room.zeros(2048)
+  let source = stack(Texts.Writer(to = bytes))
+  source.write_replaced(text = sample, part = was, with = now)
   let m = stack(Pir.Module)
   let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source.used(), to = &m, told = &told, from = &room.from) { return "unread" }
+  if not PirText.read(source = source.written() else "", to = &m, told = &told, from = &room.from) { return "unread" }
   let k = stack(Keys)
   k.begin(&m, front, &room)
   return k.key_of(&m, m.find(root) else 0, &inputs)

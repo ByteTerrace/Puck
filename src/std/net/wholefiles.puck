@@ -8,6 +8,7 @@ module WholeFiles
 import Surroundings
 import SystemErrors
 import Texts
+import Views
 
 export enum Found { there none closed strange }
 
@@ -35,19 +36,10 @@ export positional fn read(path: [u8], to: &[u8]) -> Read {
     Surroundings.close_file(file[0])
     return Read(found = .strange, count = size)
   }
-  var at: u64 = 0
-  var why: u32 = 0
-  while at < size bound 1 << 20 {
-    let rest = &to[at..size] else { break }
-    let got = Surroundings.read_file(file = file[0], place = at, to = &rest) else 0
-    if got == 0 {
-      why = Surroundings.why_not()
-      break
-    }
-    at = min(sat(at + got), size)
-  }
+  let count = Surroundings.read_fully(file = file[0], place = 0, to = &to[0..min(size, length(to))])
+  let why = if count < size then Surroundings.why_not() else 0
   Surroundings.close_file(file[0])
-  return if at == size then Read(found = .there, count = size) else Read(found = .closed, code = why)
+  return if count == size then Read(found = .there, count = size) else Read(found = .closed, code = why)
 }
 
 /// Whether there is a file [path], where `closed` says that nobody knows.
@@ -61,6 +53,21 @@ export positional fn is_there(path: [u8]) -> Found {
     none { .none }
     closed { .closed }
   }
+}
+
+/// Writes to [to] the path of the file [name] in [folder], with a NUL behind it as [read] takes it, and returns it. It
+/// returns nothing where all of that is longer than [to].
+export positional fn path_in(folder: [u8], name: [u8], to: &[u8]) -> [u8] {
+  let w = stack(Texts.Writer(to = to))
+  w.write(folder)
+  w.write("/")
+  w.write(name)
+  w.write("\0")
+  return w.written() else ""
+}
+
+example {
+  path_in("a", "key", stack([u8; 16])) == "a/key\0" and path_in("a", "key", stack([u8; 5])) == ""
 }
 
 /// What stands between a program and what it kept.
@@ -81,8 +88,9 @@ export struct Trouble { why: Why = .none code: u32 = 0 count: u32 in 0..=name_mo
 export positional fn say(t: &Trouble, why: Why, code: u32, name: [u8]) {
   t.why = why
   t.code = code
-  t.count = u32(min(length(name), name_most))
-  for i in 0..t.count { t.name[i] = name[i] }
+  let count = min(length(name), name_most)
+  Views.copy(to = &t.name[0..count], from = name[0..count])
+  t.count = u32(count)
 }
 
 /// Writes what is wrong in one sentence.
@@ -122,4 +130,67 @@ example {
   say(&t, .closed, 13, "key")
   write(&w, t, false)
   w.shortened() == "`key` cannot be read: no permission"
+}
+
+/// Whether a file can be made in [folder], which a program asks before it takes what it then could not keep: it makes
+/// one with a name by chance, for this user alone, and takes it away. [room] is for its path. On `false` [t] says
+/// `full`.
+export positional fn can_write(folder: [u8], room: &[u8], t: &Trouble) -> bool {
+  let chance = stack([u8; 8])
+  let _ = Surroundings.random(&chance)
+  let name = stack(Texts.Writer(to = stack([u8; 24])))
+  name.write("try.")
+  name.write_hex(chance)
+  let code = stack([u32; 1])
+  if Surroundings.make_file(path_in(folder, name.shortened(), &room), "", code) != .made {
+    say(&t, .full, code[0], "")
+    return false
+  }
+  let _ = Surroundings.remove_file(path_in(folder, name.shortened(), &room))
+  return true
+}
+
+/// Writes [key] to [to] as it lies in its file, and returns what it wrote: 1 and what the system sealed so that only
+/// this user of this machine can open it, or, where the system has nothing for that, 0 and the key as it is. What the
+/// system seals is longer than the key.
+export positional fn pack_key(key: [u8; 32], to: &[u8]) -> [u8] where length(to) >= 33 {
+  if let count = Surroundings.protect(false, key, &to[1..]) {
+    to[0] = 1
+    return to[0..count + 1] else ""
+  }
+  to[0] = 0
+  Views.copy(to = &to[1..], from = key)
+  return to[0..33]
+}
+
+/// Reads the key out of [bytes], which are as [pack_key] wrote them, into [to]. Returns whether it lay there as it is,
+/// or `none`, and then [t] says why under the name `key` and [to] is as it was.
+export positional fn unpack_key(bytes: [u8], to: &[u8; 32], t: &Trouble) -> bool? {
+  let plain = stack([u8; 64])
+  let front = bytes[0] else 2
+  let rest = bytes[1..] else ""
+  if front == 1 and length(rest) > 0 {
+    let count = Surroundings.protect(true, rest, &plain) else 0
+    if count != 32 {
+      say(&t, .sealed, 0, "key")
+      return none
+    }
+  } else if front == 0 and length(rest) == 32 {
+    Views.copy(to = &plain, from = rest)
+  } else {
+    say(&t, .strange, 0, "key")
+    return none
+  }
+  Views.copy(to = to, from = plain[0..32])
+  return front == 0
+}
+
+// A key that lies as it is, and one that is cut short.
+example {
+  let bytes = stack([u8; 33])
+  bytes[1] = 7
+  let to = stack([u8; 32])
+  let t = stack(Trouble)
+  (unpack_key(bytes, &to, &t) else false) and to[0] == 7
+  unpack_key(bytes[0..32], &to, &t) == none and t.why == .strange and to[0] == 7
 }

@@ -338,7 +338,7 @@ export positional fn burg_modified(
         x_ptr_at = wrap(s_ * subfr_length)
         let x_7 = x[x_ptr_at..] else { return }
         let x_8 = x[x_ptr_at..] else { return }
-        c0 = wrap(c0 - (SilkMaths.inner_prod_aligned(x_7, x_8, d) << wrap(-rshifts)))
+        c0 = wrap(c0 - (OpusPitches.inner_prod(x_7, x_8, d) << wrap(-rshifts)))
       }
     }
     // Approximate residual energy
@@ -636,7 +636,7 @@ export positional fn corr_vector(x: [i16], t: [i16], l: i32, order: i32, xt: &[i
       // X(:,lag)'*t
       let x_1 = x[ptr1_at..] else { return }
       let t_2 = t[ptr2_at..]
-      xt[lag] = SilkMaths.inner_prod_aligned(x_1, t_2, l) else { return }
+      xt[lag] = OpusPitches.inner_prod(x_1, t_2, l) else { return }
       // Go to next column of X
       wrap(ptr1_at -= 1)
     }
@@ -693,7 +693,7 @@ export positional fn corr_matrix(x: [i16], l: i32, order: i32, xx: &[i32], nrg: 
       // Inner product of column 0 and column lag: X(:,0)'*X(:,lag)
       let x_2 = x[ptr1_at..] else { return }
       let x_3 = x[ptr2_at..] else { return }
-      energy = SilkMaths.inner_prod_aligned(x_2, x_3, l)
+      energy = OpusPitches.inner_prod(x_2, x_3, l)
       xx[lag * order + 0] = energy else { return }
       xx[0 * order + lag] = energy else { return }
       // Calculate remaining off diagonal: X(:,j)'*X(:,j + lag)

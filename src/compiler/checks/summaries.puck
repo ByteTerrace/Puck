@@ -6,7 +6,6 @@
 module Summaries
 import Abodes
 import Core
-import Growable
 import Integers
 import Lists
 import Maps
@@ -230,10 +229,7 @@ export positional fn rows(m: &Modules.Module, others: &[Modules.Shown], at: u32)
 
 /// Which of [others] the module is that declares the imported function [f].
 export positional fn home(others: &[Modules.Shown], f: Modules.Function) -> u32? {
-  for k in 0..u32(min(length(others), greatest(u32))) {
-    if others[k].own == f.home or others[k].name == f.home { return k }
-  }
-  return none
+  return first_position(for one in others where one.own == f.home or one.name == f.home)
 }
 
 /// Puts what the walk of the function [f] of [m] found, [said], and what its declaration says that it gives back behind
@@ -417,7 +413,7 @@ export positional fn note(to: &Shapes, room: &Supplies.Supply, made: Lies) {
   // Whoever has the room asks it whether it was enough, and nobody goes on with half of this.
   if room.short { return }
   to.known = to.known | type_bit(made.type)
-  if not Growable.put(into = &to.heads, key = made.type, value = to.rows.count, from = &room.from) { room.mark_short() }
+  room.put_key(&to.heads, made.type, to.rows.count)
 }
 
 /// Has [to], which holds nothing, hold what [of] does, in memory of [room].

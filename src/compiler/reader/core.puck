@@ -42,6 +42,7 @@ import Kinds
 import Lists
 import Pir
 import Spans
+import Views
 
 /// In place of a number of a row: there is none.
 export const nowhere: u32 = greatest(u32)
@@ -683,6 +684,11 @@ export positional fn show(of: &Rows, code: Code, to: &Body) -> bool {
 /// The step [at].
 export positional fn step(b: &Body, at: u32) -> Step { return b.steps[at] else Step() }
 
+/// The innermost region of [b] that has the step [at]. A region that stands in another one has a higher number.
+export positional fn region_of(b: &Body, at: u32) -> u32 {
+  return sat(u32(Views.last_position(items = b.regions, matches = (one) { at >= one.first and at < one.end }) else 0))
+}
+
 /// The step behind the step [at] and all that its regions have.
 export positional fn behind(b: &Body, at: u32) -> u32 {
   var end = sat(at + 1)
@@ -697,6 +703,17 @@ export positional fn behind(b: &Body, at: u32) -> u32 {
 
 /// The value [at].
 export positional fn value(b: &Body, at: u32) -> Value { return b.values[at] else Value() }
+
+/// The value that [v] is, or is an atom of, through atoms of atoms. A number that the body does not have stays.
+export positional fn whole_of(b: &Body, v: u32) -> u32 {
+  var at = v
+  while true bound greatest(u32) {
+    let one = b.values[at] else { break }
+    if one.is != .atom { break }
+    at = one.of
+  }
+  return at
+}
 
 /// The values that [step] reads.
 export positional fn reads(b: &Body, step: Step) -> [u32] { return step.operands.view(b.operands) else [] }
@@ -779,6 +796,27 @@ export positional fn machine(op: Op) -> Pir.Op {
     direction { .direction }
     else { .nothing }
   }
+}
+
+/// The step that the sign [text] stands for, between two operands, or [Op.nothing] for any other text.
+export positional fn of_sign(text: [u8]) -> Op {
+  return if text == "+" then .add
+      else if text == "-" then .subtract
+      else if text == "*" then .multiply
+      else if text == "/" then .divide
+      else if text == "%" then .remainder
+      else if text == "&" then .bits_and
+      else if text == "|" then .bits_or
+      else if text == "^" then .bits_xor
+      else if text == "<<" then .shift_left
+      else if text == ">>" then .shift_right
+      else if text == "==" then .equal
+      else if text == "!=" then .unequal
+      else if text == "<" then .less
+      else if text == "<=" then .at_most
+      else if text == ">" then .greater
+      else if text == ">=" then .at_least
+      else .nothing
 }
 
 /// The comparison that holds where [op] does not.

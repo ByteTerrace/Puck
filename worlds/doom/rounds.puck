@@ -169,7 +169,7 @@ positional fn mist(degrees: i32) -> Games.Way {
     6 { return Games.Way(x = Fixeds.sine(0), y = Fixeds.tangent(2048)) }
     7 { return Games.Way(x = Fixeds.sine(1024 << 19), y = Fixeds.tangent(3072)) }
     else {
-      let angle: u32 = wrap(i64(Fixeds.ang45) * at)
+      let angle = Actors.eighths(degrees)
       return Games.Way(x = Fixeds.cosine(angle), y = Fixeds.sine(angle))
     }
   }

@@ -62,10 +62,12 @@ positional fn read_firmware(p: &Program.Program, file: [u8]) -> [u8]? {
 }
 
 positional fn hex(value: u64, digits: u32 in 1..=16) {
-  for i in 0..digits {
-    let one = (value >> (4 * (digits - 1 - i))) & 15
-    Console.write(("0123456789ABCDEF")[one..one + 1])
-  }
+  Console.write(Texts.hexadecimal(
+    value = value,
+    least = digits,
+    capitals = true,
+    to = stack([u8; Texts.longest_number]),
+  ))
 }
 
 positional fn model_of(text: [u8]) -> BrickModels.Model? {
@@ -78,10 +80,10 @@ const pieces: u32 = 8
 // Prints for each cartridge a digest of all that was before every step, in pieces, so that another machine can say the
 // same of itself.
 positional fn digests(p: &Program.Program, words: [Environment.Argument]) -> bool {
-  let model = model_of(words[0].text else "") else { return false }
-  let steps = Texts.parse_u64(text = words[1].text else "") else { return false }
+  let model = model_of(Environment.word(words, 0)) else { return false }
+  let steps = Texts.parse_u64(text = Environment.word(words, 1)) else { return false }
   let stand = stack(Stands.Stand)
-  let firmware = read_firmware(&p, words[2].text else "") else { return false }
+  let firmware = read_firmware(&p, Environment.word(words, 2)) else { return false }
   let files = words[3..] else []
   for file in files {
     let mark = p.arena.mark()
@@ -108,11 +110,11 @@ positional fn digests(p: &Program.Program, words: [Environment.Argument]) -> boo
 
 // Prints what is before each of some steps.
 positional fn trace(p: &Program.Program, words: [Environment.Argument]) -> bool {
-  let model = model_of(words[0].text else "") else { return false }
-  let from = Texts.parse_u64(text = words[1].text else "") else { return false }
-  let count = Texts.parse_u64(text = words[2].text else "") else { return false }
-  let firmware = read_firmware(&p, words[3].text else "") else { return false }
-  let image = read(&p, words[4].text else "") else { return false }
+  let model = model_of(Environment.word(words, 0)) else { return false }
+  let from = Texts.parse_u64(text = Environment.word(words, 1)) else { return false }
+  let count = Texts.parse_u64(text = Environment.word(words, 2)) else { return false }
+  let firmware = read_firmware(&p, Environment.word(words, 3)) else { return false }
+  let image = read(&p, Environment.word(words, 4)) else { return false }
   let stand = stack(Stands.Stand)
   if stand.begin(image, firmware, model) != none { return false }
   for _ in 0..min(from, 1 << 30) { stand.step() }
@@ -131,8 +133,8 @@ positional fn trace(p: &Program.Program, words: [Environment.Argument]) -> bool 
 
 // Writes the program that a model starts with.
 positional fn firmware(p: &Program.Program, words: [Environment.Argument]) -> bool {
-  let model = model_of(words[0].text else "") else { return false }
-  let mark = Texts.parse_u64(text = words[1].text else "") else { return false }
+  let model = model_of(Environment.word(words, 0)) else { return false }
+  let mark = Texts.parse_u64(text = Environment.word(words, 1)) else { return false }
   let file = words[2].text else { return false }
   let to = stack([u8; BrickFirmwares.size_most])
   let chosen: BrickFirmwares.Mark = match mark { 0 { .house } else { .own } }
@@ -149,7 +151,7 @@ positional fn firmware(p: &Program.Program, words: [Environment.Argument]) -> bo
 // between. Prints the verdict in front of each.
 positional fn verdicts(p: &Program.Program, words: [Environment.Argument]) -> bool {
   let folder = words[0].text else { return false }
-  let list = read(&p, words[1].text else "") else { return false }
+  let list = read(&p, Environment.word(words, 1)) else { return false }
   let stand = stack(Stands.Stand)
   let lines = stack(Texts.Cursor(rest = list))
   let counts = stack([u32; 3])

@@ -41,8 +41,8 @@ const first_bytes: u64 = 1 << 20
 // for its own steps and not for its jump, and a loop of fewer turns gains less than its code grows by.
 const short: u32 = 16
 const many: u32 = 16
-// As many turns as a vector of 32 bytes has lanes of four.
-const lanes_of_a_word: u32 = 8
+/// As many turns as a vector of 32 bytes has lanes of four.
+export const lanes_of_a_word: u32 = 8
 
 /// The room that the pass takes from one function to the next. What it shows of a function stands until the next one.
 export struct Bench {
@@ -105,10 +105,10 @@ positional fn pairs(c: &Edited.Code) {
   if c.changed { for at in c.order(0) { c.settle(at) } }
 }
 
-// What a turn of the loop with the body [region] costs, or `none` for one that is not repeated. The machine code widens
-// whole numbers and adds to addresses for nothing. A vector counts by its lanes, for a loop over vectors takes as many
-// blocks in a turn as are worth it, but as one where it stands for a number.
-positional fn cost_of_turn(c: &Edited.Code, region: u32) -> u32? {
+/// What a turn of the loop with the body [region] costs, or `none` for one that is not repeated. The machine code
+/// widens whole numbers and adds to addresses for nothing. A vector counts by its lanes, for a loop over vectors takes
+/// as many blocks in a turn as are worth it, but as one where it stands for a number.
+export positional fn cost_of_turn(c: &Edited.Code, region: u32) -> u32? {
   let has_marks = any(for at in c.order(region) { c.step(at).op == .lanes_marks })
   var cost: u32 = 0
   for at in c.order(region) {
@@ -130,11 +130,11 @@ positional fn is_whole(kind: Kinds.Kind) -> bool { return kind.is_integer() or k
 // by a constant in each turn is compared with a constant at the end of each. The count is carried, or it is the index.
 positional fn counts_to(c: &Edited.Code, at: u32, turns: u32) -> bool {
   let step = c.step(at)
-  let ask = c.maker(claimed(&c, c.end_read(step.region, step.operands.count)))
+  let ask = c.maker(c.unproved(c.end_read(step.region, step.operands.count), Edited.near_claims))
   let op = c.step(ask).op
   if op != .less and op != .greater and op != .unequal { return false }
-  let one = claimed(&c, c.read_at(ask, 0))
-  let other = claimed(&c, c.read_at(ask, 1))
+  let one = c.unproved(c.read_at(ask, 0), Edited.near_claims)
+  let other = c.unproved(c.read_at(ask, 1), Edited.near_claims)
   // The count is the smaller side of an order, and either side of `!=`.
   let is_turned = op == .greater or (op == .unequal and constant_of(&c, one) != none)
   let next = if is_turned then other else one
@@ -144,28 +144,19 @@ positional fn counts_to(c: &Edited.Code, at: u32, turns: u32) -> bool {
   if kind.is_signed() and kind.bytes() < 4 { return false }
   let sum = c.maker(next)
   if c.step(sum).op != .add { return false }
-  let by = constant_of(&c, claimed(&c, c.read_at(sum, 1))) else { return false }
-  let from = claimed(&c, c.read_at(sum, 0))
+  let by = constant_of(&c, c.unproved(c.read_at(sum, 1), Edited.near_claims)) else { return false }
+  let from = c.unproved(c.read_at(sum, 0), Edited.near_claims)
   // The index is one more in each turn, from 0 on.
   if indexes(step) == 1 and from == (c.params(step.region)[0] else nowhere) { return by == 1 and end == turns }
   let params = c.carried(at)
   for k in 0..step.operands.count {
-    if (params[k] else nowhere) != from or claimed(&c, c.end_read(step.region, k)) != next { continue }
-    let start = constant_of(&c, claimed(&c, c.read_at(at, k))) else { return false }
+    if (params[k] else nowhere) != from or c.unproved(c.end_read(step.region, k), Edited.near_claims) != next {
+      continue
+    }
+    let start = constant_of(&c, c.unproved(c.read_at(at, k), Edited.near_claims)) else { return false }
     return by != 0 and u64(start) + u64(turns) * u64(by) == u64(end)
   }
   return false
-}
-
-// [value], or what it is a claim of the prover about.
-positional fn claimed(c: &Edited.Code, value: u32) -> u32 {
-  var now = value
-  for _ in 0..8 {
-    let maker = c.maker(now)
-    if c.step(maker).op != .prove { break }
-    now = c.read_at(maker, 0)
-  }
-  return now
 }
 
 // The number that [value] is, if it is a constant that a signed word of 32 bits holds too.
@@ -191,9 +182,9 @@ positional fn drop_question(c: &Edited.Code, question: u32, region: u32) {
   c.remove(c.maker(question))
 }
 
-// Whether each turn of [region] sets the bit of its number by a word of four bytes. Eight of these fill the lanes of
-// a vector.
-positional fn sets_bits(c: &Edited.Code, region: u32) -> bool {
+/// Whether each turn of [region] sets the bit of its number by a word of four bytes. Eight of these fill the lanes of a
+/// vector.
+export positional fn sets_bits(c: &Edited.Code, region: u32) -> bool {
   let index = c.params(region)[0] else { return false }
   var sets = false
   var reads = false
@@ -243,8 +234,8 @@ positional fn one_turn(
   return next
 }
 
-// Writes out the [turns] turns of the loop [at] in its place.
-positional fn write_out(c: &Edited.Code, at: u32, turns: u32) {
+/// Writes out the [turns] turns of the loop [at] in its place, whatever its condition says.
+export positional fn write_out(c: &Edited.Code, at: u32, turns: u32) {
   let step = c.step(at)
   let flat = c.region(at)
   let like = c.params(step.region)[0] else nowhere
@@ -430,10 +421,7 @@ positional fn tried_of(source: [u8]) -> Shape? {
     shape.loops = sat(shape.loops + 1)
     shape.turns = step.number
   }
-  let now = stack(Pir.begin(of = &m))
-  written.put_into(&m, &c, &room)
-  Pir.finish(of = &m, function = &now)
-  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  written.replace_code(&m, 0, &c, &room)
   if room.short or not Verifier.verify(of = &m, told = &told, from = &from.source) { return none }
   let after: u128? = gave(&m, &memory, 5, &from)
   let one = before else { return none }

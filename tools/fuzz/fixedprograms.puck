@@ -67,8 +67,7 @@ export positional fn draw(d: &Decisions.Decisions, room: &Supplies.Supply, to: &
   let p = stack(Program)
   p.room = room
   let is_false = d.is_so(60)
-  write(
-    &p,
+  p.room.push_parts(
     &to,
     [
       "/// Drawn by tools/fuzz.\nmodule Made\nconst row: [i64; ",
@@ -84,8 +83,6 @@ export positional fn draw(d: &Decisions.Decisions, room: &Supplies.Supply, to: &
     d.close(group)
   }
 }
-
-positional fn write(p: &Program, to: &Lists.List(u8), parts: [[u8]]) { for it in parts { p.room.push_all(&to, it) } }
 
 // A number that has room by the ends of what made it. One that has not is a mistake of the drawer.
 positional fn fit(n: i128) -> i64 {
@@ -124,7 +121,7 @@ positional fn draw_function(p: &Program, d: &Decisions.Decisions, to: &Lists.Lis
   p.count = parameters
   p.here = 0
   p.left = 3 + d.below(5)
-  write(&p, &to, ["fn f", p.room.decimal(k), "("])
+  p.room.push_parts(&to, ["fn f", p.room.decimal(k), "("])
   // The first is always a `fixed64`, so that each number of another type has one beside it.
   let numbers = stack([i64; parameters * tried])
   for n: u32 in 0..parameters {
@@ -158,9 +155,8 @@ positional fn draw_function(p: &Program, d: &Decisions.Decisions, to: &Lists.Lis
     p.names[n].shift = shift
     p.names[n].low = low
     p.names[n].high = high
-    if n > 0 { write(&p, &to, [", "]) }
-    write(
-      &p,
+    if n > 0 { p.room.push_all(&to, ", ") }
+    p.room.push_parts(
       &to,
       [
         name_of(&p, n),
@@ -180,7 +176,7 @@ positional fn draw_function(p: &Program, d: &Decisions.Decisions, to: &Lists.Lis
     p.names[1].at[at] = numbers[tried + at / tried % tried]
     p.names[2].at[at] = numbers[2 * tried + at / (tried * tried) % tried]
   }
-  write(&p, &to, [") -> fixed64 {\n"])
+  p.room.push_all(&to, ") -> fixed64 {\n")
   draw_block(&p, &d, &to, 0)
   if is_false {
     write_claim(&p, &d, &to, true)
@@ -607,8 +603,7 @@ positional fn draw_name(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8
   // What follows from the parts can be said of the name.
   let range = if is_open or d.is_so(50) then ""
       else p.room.joined([" in ", written(&p, value.low, steps), "..=", written(&p, value.high, steps)])
-  write(
-    &p,
+  p.room.push_parts(
     &to,
     [front(&p), if is_open then "var " else "let ", name_of(&p, name), ": fixed64", range, " = ", text, "\n"],
   )
@@ -629,7 +624,7 @@ positional fn draw_set(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8)
     return
   }
   let text = held(&p, draw_stored(&p, &d))
-  write(&p, &to, [front(&p), name_of(&p, name), " = ", text, "\n"])
+  p.room.push_parts(&to, [front(&p), name_of(&p, name), " = ", text, "\n"])
   let value = &p.names[name]
   for at in 0..p.points { if is_live(&p, at) { value.at[at] = p.work[0].at[at] } }
   value.low = p.work[0].low
@@ -658,7 +653,7 @@ positional fn draw_ways(
   let before = stack(Ends)
   take_ends(&p, &before)
   if d.is_so(30) {
-    write(&p, &to, [front(&p), "if ", question, " { return 0 }\n"])
+    p.room.push_parts(&to, [front(&p), "if ", question, " { return 0 }\n"])
     for depth_ in 0..=most_depth {
       for at in 0..p.points {
         if own.at[at] and answers.at[at] and depth_ != at_depth { p.runs[depth_].at[at] = false }
@@ -668,7 +663,7 @@ positional fn draw_ways(
     narrow(&p, facts[0..fact_count], joins, false)
     return
   }
-  write(&p, &to, [front(&p), "if ", question, " {\n"])
+  p.room.push_parts(&to, [front(&p), "if ", question, " {\n"])
   let inner = &p.runs[at_depth + 1]
   for at in 0..p.points { inner.at[at] = own.at[at] and answers.at[at] }
   narrow(&p, facts[0..fact_count], joins, true)
@@ -679,12 +674,12 @@ positional fn draw_ways(
   put_ends(&p, &before)
   narrow(&p, facts[0..fact_count], joins, false)
   if d.is_so(50) {
-    write(&p, &to, [front(&p), "} else {\n"])
+    p.room.push_parts(&to, [front(&p), "} else {\n"])
     for at in 0..p.points { inner.at[at] = own.at[at] and not answers.at[at] }
     draw_block(&p, &d, &to, at_depth + 1)
     p.here = at_depth
   }
-  write(&p, &to, [front(&p), "}\n"])
+  p.room.push_parts(&to, [front(&p), "}\n"])
   let others = stack(Ends)
   take_ends(&p, &others)
   for n in 0..most_names {
@@ -715,8 +710,7 @@ positional fn write_claim(p: &Program, d: &Decisions.Decisions, to: &Lists.List(
     }
     if not is_false { raw = if d.is_so(50) then sat(value.low - 1) else sat(value.high + 1) }
     let own = if is_false then "" else p.room.decimal(d.taken.count)
-    write(
-      &p,
+    p.room.push_parts(
       &to,
       [
         // A formula takes no decimal of so many digits, and a name does.
@@ -763,8 +757,7 @@ positional fn write_claim(p: &Program, d: &Decisions.Decisions, to: &Lists.List(
       bottom = min(bottom, top)
     }
   }
-  write(
-    &p,
+  p.room.push_parts(
     &to,
     [
       "  let r",
@@ -786,17 +779,20 @@ positional fn write_claim(p: &Program, d: &Decisions.Decisions, to: &Lists.List(
 // Returns a name, and tells for some calls which number of steps that is.
 positional fn write_end(p: &Program, d: &Decisions.Decisions, to: &Lists.List(u8), k: u32) {
   let name = draw_fixed(&p, &d)
-  write(&p, &to, ["  return ", name_of(&p, name), "\n}\nexample {\n"])
+  p.room.push_parts(&to, ["  return ", name_of(&p, name), "\n}\nexample {\n"])
   for _ in 0..4 {
     let at = min(d.below(most_points), most_points - 1)
-    write(&p, &to, ["  raw(f", p.room.decimal(k), "("])
+    p.room.push_parts(&to, ["  raw(f", p.room.decimal(k), "("])
     for n: u32 in 0..parameters {
       let value = &p.names[n]
-      write(&p, &to, [if n > 0 then ", " else "", name_of(&p, n), " = ", written(&p, value.at[at], value.shift)])
+      p.room.push_parts(
+        &to,
+        [if n > 0 then ", " else "", name_of(&p, n), " = ", written(&p, value.at[at], value.shift)],
+      )
     }
-    write(&p, &to, [")) == ", written(&p, if p.runs[0].at[at] then p.names[name].at[at] else 0, 0), "\n"])
+    p.room.push_parts(&to, [")) == ", written(&p, if p.runs[0].at[at] then p.names[name].at[at] else 0, 0), "\n"])
   }
-  write(&p, &to, ["}\n"])
+  p.room.push_all(&to, "}\n")
 }
 
 // ---- What the drawer itself rests on
@@ -820,20 +816,7 @@ example {
 
 // Whether each of [shapes] stands in one of [count] programs of one function, of which [from] is the first.
 positional fn has_all(shapes: [[u8]], from: u32 in 0..=9999, count: u32 in 1..=24) -> bool {
-  let arena = stack(Arenas.Arena)
-  arena.over(stack([u8; 1 << 16]))
-  let d = stack(Decisions.Decisions)
-  let seen = stack(Shapes.Seen(shapes = shapes))
-  for k in from..from + count {
-    arena.reset(0)
-    let room = stack(Supplies.Supply)
-    room.open(&arena.source)
-    d.begin(room, 1, k)
-    let text = stack(Lists.List(u8))
-    draw(&d, &room, &text, 1)
-    Shapes.look(&seen, text.used())
-  }
-  return Shapes.has_all(&seen)
+  return Shapes.all_come(shapes, from, count, (d, room, to) { draw(&d, &room, &to, 1) })
 }
 
 // Among a few programs each shape comes.

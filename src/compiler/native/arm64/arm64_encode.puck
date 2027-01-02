@@ -17,6 +17,7 @@ import ArmPlaces
 import Arm64Assembler
 import Arm64Instructions
 import Arm64Moves
+import Bits
 import Chips
 import Emitted
 import Features
@@ -96,14 +97,7 @@ const ldp_after: u16 = row("ldp Xd,Xa,[n]+I*8")
 // ---- The frame
 
 positional fn rounded(bytes: u64) -> u64 in 0..=1099511627776 {
-  return min(Integers.align_up(x = bytes, to = 16) else 1 << 40, 1 << 40)
-}
-
-// The words on the stack that the places [places] take.
-positional fn stacked(places: [Operations.Place]) -> u32 {
-  var found: u32 = 0
-  for p in places { if not p.in_register { found = max(found, sat(p.number + 1)) } }
-  return found
+  return min(Integers.align_up_sat(x = bytes, to = 16), 1 << 40)
 }
 
 // Gives the frame its parts. Returns `false` for one that is too large.
@@ -302,7 +296,7 @@ positional fn calls(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   let arguments = places_of(&s, own.arguments)
   let results = places_of(&s, own.results)
   let uses = s.code.used(i)
-  let area = rounded(8 * u64(max(stacked(arguments), stacked(results))))
+  let area = rounded(8 * u64(max(Operations.stacked(arguments), Operations.stacked(results))))
   w.m.add_number(sp, sp, 0 - i64(area))
   // An address that is the last operand waits in `x17`, which no argument takes.
   var more = ArmPlaces.Move()
@@ -353,9 +347,6 @@ positional fn condition(c: Notes.Condition) -> u32 {
     greater { Arm64Moves.gt }
   }
 }
-
-positional fn arg(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.used(i)[k] else Lir.Arg.absent }
-positional fn def(s: &Leaves.Work, i: Lir.Ins, k: u32) -> Lir.Arg { return s.code.defined(i)[k] else Lir.Arg.absent }
 
 positional fn wide(size: u8) -> bool { return size > 4 }
 
@@ -454,7 +445,7 @@ positional fn ldar_row(bytes: u32, stores: bool) -> u16 {
 }
 
 positional fn reads_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  let named = reach(&w, s.code.operand(i, 0), s.code.operand(i, 1), i.scale, i.disp)
   var from = named.base
   var past = named.disp
   let count = i.defines
@@ -470,7 +461,7 @@ positional fn reads_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   }
   let each = bytes / max(count, 1)
   for k in 0..count {
-    let d = def(&s, i, k)
+    let d = s.code.definition(i, k)
     let at = sat(past + i64(k) * each)
     if w.is_vector(d) {
       let v = w.open_vector(d, ArmPlaces.first_vector)
@@ -499,7 +490,7 @@ positional fn reads_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 }
 
 positional fn writes_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  let named = reach(&w, s.code.operand(i, 0), s.code.operand(i, 1), i.scale, i.disp)
   var from = named.base
   var past = named.disp
   let count: u32 = if i.uses > 2 then i.uses - 2 else 0
@@ -513,7 +504,7 @@ positional fn writes_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   }
   let each = u32(i.bytes) / max(count, 1)
   for k in 0..count {
-    let value = arg(&s, i, wrap(2 + k))
+    let value = s.code.operand(i, wrap(2 + k))
     let at = sat(past + i64(k) * each)
     if w.is_vector(value) {
       let v = w.read_in_vector(value, ArmPlaces.first_vector)
@@ -539,8 +530,8 @@ positional fn writes_memory(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 }
 
 positional fn reaches_address(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
-  let d = def(&s, i, 0)
+  let named = reach(&w, s.code.operand(i, 0), s.code.operand(i, 1), i.scale, i.disp)
+  let d = s.code.definition(i, 0)
   let r = w.open(d, x14)
   w.m.named = named.buffer
   w.m.add_number(r, named.base, named.disp)
@@ -549,8 +540,8 @@ positional fn reaches_address(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 }
 
 positional fn bit_count(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let d = def(&s, i, 0)
-  let a = w.read(arg(&s, i, 0), x14)
+  let d = s.code.definition(i, 0)
+  let a = w.read(s.code.operand(i, 0), x14)
   let r = w.open(d, x14)
   let is_wide = wide(i.size)
   if i.member == 0 {
@@ -573,9 +564,9 @@ positional fn bit_count(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 
 // A sum or a difference that stops at the ends of 8 bytes, with a sign or without one.
 positional fn stopped(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let d = def(&s, i, 0)
-  let a = w.read(arg(&s, i, 0), x14)
-  let b = w.read(arg(&s, i, 1), x15)
+  let d = s.code.definition(i, 0)
+  let a = w.read(s.code.operand(i, 0), x14)
+  let b = w.read(s.code.operand(i, 1), x15)
   let adds = i.member == 0
   w.m.rrr(if adds then adds_r else subs_r, true, x13, a, b)
   let r = w.open(d, x14)
@@ -595,11 +586,11 @@ positional fn stopped(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 
 // A sum, a difference or a product, and whether it left its type: [Lir.Ins.member] 0 add, 5 subtract, 7 multiply.
 positional fn overflows(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let made = def(&s, i, 0)
-  let over = def(&s, i, 1)
+  let made = s.code.definition(i, 0)
+  let over = s.code.definition(i, 1)
   let is_wide = wide(i.size)
-  let a = w.read(arg(&s, i, 0), x14)
-  let b = w.read(arg(&s, i, 1), x15)
+  let a = w.read(s.code.operand(i, 0), x14)
+  let b = w.read(s.code.operand(i, 1), x15)
   if i.member == 7 {
     if is_wide {
       w.m.rrr(if i.signed then smulh else umulh, true, x13, a, b)
@@ -619,7 +610,7 @@ positional fn overflows(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     w.m.set(x13, Arm64Moves.ne)
   } else {
     let takes = i.member == 5
-    let carry = arg(&s, i, 2)
+    let carry = s.code.operand(i, 2)
     if carry == .number(0) {
       w.m.rrr(if takes then subs_r else adds_r, is_wide, x8, a, b)
     } else {
@@ -642,11 +633,11 @@ positional fn division_label(w: &ArmPlaces.Work) -> u32 {
 
 // x86-64 faults on a divisor of 0 and on the least number by -1. ARM64 gives a number for both (§4), so it asks.
 positional fn quotient(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let made = def(&s, i, 0)
-  let rest = def(&s, i, 1)
+  let made = s.code.definition(i, 0)
+  let rest = s.code.definition(i, 1)
   let is_wide = wide(i.size)
-  let by = arg(&s, i, 1)
-  let a = w.read(arg(&s, i, 0), x14)
+  let by = s.code.operand(i, 1)
+  let a = w.read(s.code.operand(i, 0), x14)
   let b = w.read(by, x15)
   let known = by.is_immediate()
   if not known or by.immediate() == 0 {
@@ -670,7 +661,7 @@ positional fn quotient(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 positional fn fixed_in(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, to: [u32]) {
   let list = stack(Lists.List(ArmPlaces.Move))
   for k in 0..length(to) {
-    let u = arg(&s, i, wrap(u32(k)))
+    let u = s.code.operand(i, wrap(u32(k)))
     if u == .absent { continue }
     w.m.n.room.push(&list, ArmPlaces.Move(to = ArmPlaces.general(to[k]), from = w.spot(u)))
   }
@@ -681,7 +672,7 @@ positional fn fixed_in(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, to: [u32
 positional fn fixed_out(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, from: [u32]) {
   let list = stack(Lists.List(ArmPlaces.Move))
   for k in 0..length(from) {
-    let d = def(&s, i, wrap(u32(k)))
+    let d = s.code.definition(i, wrap(u32(k)))
     let id = d.register() else { continue }
     w.m.n.room.push(&list, ArmPlaces.Move(to = w.home(id), from = ArmPlaces.general(from[k])))
   }
@@ -689,14 +680,14 @@ positional fn fixed_out(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, from: [
 }
 
 positional fn wide_product(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let a = w.read(arg(&s, i, 0), x14)
-  let b = w.read(arg(&s, i, 1), x15)
+  let a = w.read(s.code.operand(i, 0), x14)
+  let b = w.read(s.code.operand(i, 1), x15)
   w.m.rrr(if i.signed then smulh else umulh, true, x13, a, b)
-  if def(&s, i, 0).register() != none {
+  if s.code.definition(i, 0).register() != none {
     w.m.i(madd, "fdnma", [1, x8, a, b, zr])
-    w.close(def(&s, i, 0), x8)
+    w.close(s.code.definition(i, 0), x8)
   }
-  w.close(def(&s, i, 1), x13)
+  w.close(s.code.definition(i, 1), x13)
 }
 
 // The product without carries, in 64 turns that each cost the same: a `csel` adds the first operand or zero, and no
@@ -732,7 +723,8 @@ positional fn fixed_multiply(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.m.i(madd, "fdnma", [1, 2, 0, 1, zr])
   w.m.shift_right(4, 2, bits, false)
   w.m.by_name("and Pd,Rn,Ki", "fdni", [1, 4, 4, one])
-  w.m.set_number(5, (1u64 << ((bits - 1) & 63)) - 1)
+  let below_half: u64 = Bits.low_mask(count = (bits - 1) & 63)
+  w.m.set_number(5, below_half)
   w.m.rrr(add_r, true, 5, 5, 4)
   w.m.rrr(adds_r, true, 2, 2, 5)
   w.m.rrr(adc, true, 3, 3, zr)
@@ -834,8 +826,8 @@ positional fn nearest_to(w: &ArmPlaces.Work, r: u32, near: u32, low: u32) {
 positional fn root_of_any(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, near: u32) {
   let long = w.m.n.new_label()
   let done = w.m.n.new_label()
-  let low = w.read(arg(&s, i, 0), x14)
-  let high = w.read(arg(&s, i, 1), x15)
+  let low = w.read(s.code.operand(i, 0), x14)
+  let high = w.read(s.code.operand(i, 1), x15)
   w.m.by_name("orr Rd,Rn,Rm,Yh", "fdnmhs", [1, x16, high, low, 1, 63])
   w.m.compare_number(true, x16, 0)
   w.m.jump_if(Arm64Moves.ne, long)
@@ -846,7 +838,7 @@ positional fn root_of_any(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, near:
   fixed_in(&w, &s, i, [9, 10])
   w.m.root_of_pair(9, 10, true)
   // From here on it is the most of an `i64` or more.
-  let upper = w.read(arg(&s, i, 1), x15)
+  let upper = w.read(s.code.operand(i, 1), x15)
   w.m.set_number(x14, wrap(u64(Quotients.past_word_root >> 64)))
   w.m.set_number(x16, most)
   w.m.compare(true, upper, x14)
@@ -856,7 +848,7 @@ positional fn root_of_any(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins, near:
 
 // A root by the way that [Lir.Root] names.
 positional fn roots(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let d = def(&s, i, 0)
+  let d = s.code.definition(i, 0)
   let near = ArmPlaces.first_vector
   let way = Lir.Root(i.member) else { return }
   if way == .nearest {
@@ -864,9 +856,9 @@ positional fn roots(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     w.close(d, x13)
     return
   }
-  let low = w.read(arg(&s, i, 0), x14)
+  let low = w.read(s.code.operand(i, 0), x14)
   if way == .middle_nearest and i.number > 64 {
-    root_near(&w, near, low, w.read(arg(&s, i, 1), x15))
+    root_near(&w, near, low, w.read(s.code.operand(i, 1), x15))
   } else {
     root_of_word(&w, near, low)
   }
@@ -920,8 +912,8 @@ positional fn shift_pair(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 // check for secrets knows that all of them are zeros behind it (`Lastcheck`).
 positional fn zero_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   // The address is in `x17`, as each that is held ([Reach]): the count may lie in a slot that is far.
-  w.move(ArmPlaces.general(x17), w.spot(arg(&s, i, 0)))
-  let count = arg(&s, i, 1)
+  w.move(ArmPlaces.general(x17), w.spot(s.code.operand(i, 0)))
+  let count = s.code.operand(i, 1)
   if count.is_immediate() and count.immediate() <= 128 {
     for k in 0..16u32 {
       if u64(k) * 8 >= count.immediate() { break }
@@ -952,14 +944,14 @@ positional fn zero_bytes(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 // registers alone, the address is in a register by itself, and `dmb ish` behind the pair makes it the full barrier that
 // one atomic instruction is.
 positional fn shared(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let d = def(&s, i, 0)
-  let named = reach(&w, arg(&s, i, 0), arg(&s, i, 1), i.scale, i.disp)
+  let d = s.code.definition(i, 0)
+  let named = reach(&w, s.code.operand(i, 0), s.code.operand(i, 1), i.scale, i.disp)
   w.m.named = named.buffer
   w.m.add_number(x17, named.base, named.disp)
   w.m.named = 0
-  let value = w.read(arg(&s, i, 2), x13)
+  let value = w.read(s.code.operand(i, 2), x13)
   let compares = i.member == 5
-  let third = if compares then w.read(arg(&s, i, 3), x8) else 0
+  let third = if compares then w.read(s.code.operand(i, 3), x8) else 0
   let is_wide = wide(i.size)
   let letter: [u8] = if is_wide then "Xm,Xd,[n]" else "Wm,Wd,[n]"
   if Features.has(s.features, .lse) {
@@ -1020,7 +1012,7 @@ positional fn counter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   // Whoever reads one all the same stops, as on a processor of x86-64 that has no `rdpru`.
   if i.number == 1 or i.number == 2 {
     w.m.by_name("udf #i", "i", [0])
-    w.close(def(&s, i, 0), zr)
+    w.close(s.code.definition(i, 0), zr)
     return
   }
   if i.number < 0 or i.number > 33 {
@@ -1032,16 +1024,16 @@ positional fn counter(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
   w.m.by_name("isb -", "", [])
   w.m.by_name("mrs Xd,%i", "di", [x14, counter])
   w.m.by_name("isb -", "", [])
-  w.move(ArmPlaces.general(x17), w.spot(arg(&s, i, 0)))
+  w.move(ArmPlaces.general(x17), w.spot(s.code.operand(i, 0)))
   w.m.write(x14, x17, 0, 8)
-  w.close(def(&s, i, 0), x14)
+  w.close(s.code.definition(i, 0), x14)
 }
 
 // Ends the program with a message: `udf #1`, and behind it how far the text lies from those four bytes. Where only a
 // register knows the address, that is `x16` and the four bytes are zero (`spec/arm64.md` §4).
 positional fn stop(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let base = arg(&s, i, 0)
-  let index = arg(&s, i, 1)
+  let base = s.code.operand(i, 0)
+  let index = s.code.operand(i, 1)
   let fixed: Lir.Address? = if index == .absent then match base { symbol(place) { place } else { none } } else none
   if fixed == none {
     let named = reach(&w, base, index, i.scale, i.disp)
@@ -1075,9 +1067,9 @@ positional fn float_condition(op: Pir.Op) -> u32 {
 }
 
 positional fn float_two(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let d = def(&s, i, 0)
-  let a = w.read_in_vector(arg(&s, i, 0), ArmPlaces.first_vector)
-  let b = w.read_in_vector(arg(&s, i, 1), ArmPlaces.second_vector)
+  let d = s.code.definition(i, 0)
+  let a = w.read_in_vector(s.code.operand(i, 0), ArmPlaces.first_vector)
+  let b = w.read_in_vector(s.code.operand(i, 1), ArmPlaces.second_vector)
   let r = w.open_vector(d, ArmPlaces.first_vector)
   let op = Pir.Op(i.member) else .nothing
   if op == .least or op == .greatest {
@@ -1095,13 +1087,13 @@ positional fn float_two(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
 }
 
 positional fn choice(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
-  let d = def(&s, i, 0)
-  compared(&w, i.size, arg(&s, i, 0), arg(&s, i, 1))
+  let d = s.code.definition(i, 0)
+  compared(&w, i.size, s.code.operand(i, 0), s.code.operand(i, 1))
   let c = condition(i.cond)
   // Nothing between here and the choice changes a flag.
   if w.is_vector(d) {
-    let yes = w.read_in_vector(arg(&s, i, 2), ArmPlaces.first_vector)
-    let no = w.read_in_vector(arg(&s, i, 3), ArmPlaces.second_vector)
+    let yes = w.read_in_vector(s.code.operand(i, 2), ArmPlaces.first_vector)
+    let no = w.read_in_vector(s.code.operand(i, 3), ArmPlaces.second_vector)
     let to = w.spot(d)
     if to.bytes > 8 {
       // All bits or none in every byte, and by that each bit of one of the two.
@@ -1117,8 +1109,8 @@ positional fn choice(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     }
     return
   }
-  let yes = w.read(arg(&s, i, 2), x14)
-  let no = w.read(arg(&s, i, 3), x15)
+  let yes = w.read(s.code.operand(i, 2), x14)
+  let no = w.read(s.code.operand(i, 3), x15)
   let r = w.open(d, x14)
   w.m.choose(true, r, yes, no, c)
   w.close(d, r)
@@ -1145,11 +1137,11 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     label { w.m.n.bind(i.label) }
     jump { w.m.jump(i.label) }
     jcc { w.m.jump_if(condition(i.cond), i.label) }
-    compare { compared(&w, i.size, arg(&s, i, 0), arg(&s, i, 1)) }
+    compare { compared(&w, i.size, s.code.operand(i, 0), s.code.operand(i, 1)) }
     moves { all_at_once(&w, &s, i) }
     step {
-      let d = def(&s, i, 0)
-      let a = w.real(arg(&s, i, 0), x14)
+      let d = s.code.definition(i, 0)
+      let a = w.real(s.code.operand(i, 0), x14)
       let r = w.open(d, x14)
       w.m.add_number(r, a, i.number)
       w.close(d, r)
@@ -1166,9 +1158,9 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     }
     call { calls(&w, &s, i) }
     alu {
-      let d = def(&s, i, 0)
-      let a = w.read(arg(&s, i, 0), x14)
-      let b = w.read(arg(&s, i, 1), x15)
+      let d = s.code.definition(i, 0)
+      let a = w.read(s.code.operand(i, 0), x14)
+      let b = w.read(s.code.operand(i, 1), x15)
       let r = w.open(d, x14)
       let op = if i.member == 0 then add_r
           else if i.member == 1 then orr_r
@@ -1179,24 +1171,24 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       w.close(d, r)
     }
     multiply {
-      let d = def(&s, i, 0)
-      let a = w.read(arg(&s, i, 0), x14)
-      let b = w.read(arg(&s, i, 1), x15)
+      let d = s.code.definition(i, 0)
+      let a = w.read(s.code.operand(i, 0), x14)
+      let b = w.read(s.code.operand(i, 1), x15)
       let r = w.open(d, x14)
       w.m.i(madd, "fdnma", [if wide(i.size) then 1 else 0, r, a, b, zr])
       w.close(d, r)
     }
     negate, invert {
-      let d = def(&s, i, 0)
-      let a = w.read(arg(&s, i, 0), x14)
+      let d = s.code.definition(i, 0)
+      let a = w.read(s.code.operand(i, 0), x14)
       let r = w.open(d, x14)
       w.m.rrr(if i.op == .negate then sub_r else orn_r, wide(i.size), r, zr, a)
       w.close(d, r)
     }
     shift {
-      let d = def(&s, i, 0)
-      let a = w.read(arg(&s, i, 0), x14)
-      let by = arg(&s, i, 1)
+      let d = s.code.definition(i, 0)
+      let a = w.read(s.code.operand(i, 0), x14)
+      let by = s.code.operand(i, 1)
       let r = w.open(d, x14)
       if by.is_immediate() {
         shift_by(&w, i.member, i.size, r, a, wrap(u32(by.immediate() & 63)))
@@ -1207,9 +1199,9 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       w.close(d, r)
     }
     rotate {
-      let d = def(&s, i, 0)
-      let a = w.read(arg(&s, i, 0), x14)
-      var by = w.read(arg(&s, i, 1), x15)
+      let d = s.code.definition(i, 0)
+      let a = w.read(s.code.operand(i, 0), x14)
+      var by = w.read(s.code.operand(i, 1), x15)
       // There is only a rotation to the right, and both take the count modulo the width (`spec/arm64.md` §4).
       if i.member == 0 {
         w.m.rrr(sub_r, true, x15, zr, by)
@@ -1220,15 +1212,15 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       w.close(d, r)
     }
     extend {
-      let d = def(&s, i, 0)
-      let a = w.read(arg(&s, i, 0), x14)
+      let d = s.code.definition(i, 0)
+      let a = w.read(s.code.operand(i, 0), x14)
       let r = w.open(d, x14)
       extended(&w, r, a, wrap(u32(clamp(i.number, 0, 8))), i.signed, i.size)
       w.close(d, r)
     }
     set {
-      let d = def(&s, i, 0)
-      compared(&w, i.size, arg(&s, i, 0), arg(&s, i, 1))
+      let d = s.code.definition(i, 0)
+      compared(&w, i.size, s.code.operand(i, 0), s.code.operand(i, 1))
       let r = w.open(d, x14)
       w.m.set(r, condition(i.cond))
       w.close(d, r)
@@ -1239,8 +1231,8 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     address { reaches_address(&w, &s, i) }
     count { bit_count(&w, &s, i) }
     absolute {
-      let d = def(&s, i, 0)
-      let a = w.read(arg(&s, i, 0), x14)
+      let d = s.code.definition(i, 0)
+      let a = w.read(s.code.operand(i, 0), x14)
       let r = w.open(d, x14)
       let is_wide = wide(i.size)
       w.m.compare_number(is_wide, if a == zr then x14 else a, 0)
@@ -1253,9 +1245,9 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     wide { wide_product(&w, &s, i) }
     carryless { carryless(&w, &s, i) }
     checksum {
-      let d = def(&s, i, 0)
-      let a = w.read(arg(&s, i, 0), x14)
-      let b = w.read(arg(&s, i, 1), x15)
+      let d = s.code.definition(i, 0)
+      let a = w.read(s.code.operand(i, 0), x14)
+      let b = w.read(s.code.operand(i, 1), x15)
       let r = w.open(d, x14)
       w.m.by_name("crc32cx Wd,Wn,Xm", "dnm", [r, a, b])
       w.close(d, r)
@@ -1276,17 +1268,17 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
     }
     float { float_two(&w, &s, i) }
     float_set {
-      let d = def(&s, i, 0)
-      let a = w.read_in_vector(arg(&s, i, 0), ArmPlaces.first_vector)
-      let b = w.read_in_vector(arg(&s, i, 1), ArmPlaces.second_vector)
+      let d = s.code.definition(i, 0)
+      let a = w.read_in_vector(s.code.operand(i, 0), ArmPlaces.first_vector)
+      let b = w.read_in_vector(s.code.operand(i, 1), ArmPlaces.second_vector)
       w.m.by_name("fcmp Fn,Fm", "nm", [a, b])
       let r = w.open(d, x14)
       w.m.set(r, float_condition(Pir.Op(i.member) else .nothing))
       w.close(d, r)
     }
     to_float {
-      let d = def(&s, i, 0)
-      let a = w.read(arg(&s, i, 0), x14)
+      let d = s.code.definition(i, 0)
+      let a = w.read(s.code.operand(i, 0), x14)
       let r = w.open_vector(d, ArmPlaces.first_vector)
       w.m.by_name("scvtf Fd,Rn", "fzdn", [1, 0, r, a])
       if i.number != 1 and i.number != 0 {
@@ -1298,8 +1290,8 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       w.close_vector(d, r)
     }
     float_bits {
-      let d = def(&s, i, 0)
-      let from = arg(&s, i, 0)
+      let d = s.code.definition(i, 0)
+      let from = s.code.operand(i, 0)
       if i.member == 0 {
         if let id = d.register() { w.move(w.home(id), w.spot(from)) }
       } else {
@@ -1310,8 +1302,8 @@ positional fn instruction(w: &ArmPlaces.Work, s: &Leaves.Work, i: Lir.Ins) {
       }
     }
     float_root {
-      let d = def(&s, i, 0)
-      let a = w.read_in_vector(arg(&s, i, 0), ArmPlaces.first_vector)
+      let d = s.code.definition(i, 0)
+      let a = w.read_in_vector(s.code.operand(i, 0), ArmPlaces.first_vector)
       let r = w.open_vector(d, ArmPlaces.first_vector)
       w.m.by_name("fsqrt Fd,Fn", "dn", [r, a])
       w.close_vector(d, r)
@@ -1355,7 +1347,7 @@ positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Sour
     out.fault = .room
     return
   }
-  for k in 0..length(bytes) { bytes[k] = w.m.n.bytes.used()[k] else 0 }
+  Views.copy(to = bytes, from = w.m.n.bytes.used()) else { }
   out.bytes = bytes
   out.body = w.m.n.places[cold] else wrap(u32(length(bytes)))
   for one in w.m.n.fixups.used() {
@@ -1371,7 +1363,7 @@ positional fn keep(w: &ArmPlaces.Work, frame: u64, cold: u32, from: &Memory.Sour
       ),
     )
   }
-  for step in w.m.steps.used() { w.m.n.room.push(&out.steps, step) }
+  w.m.n.room.push_all(&out.steps, w.m.steps.used())
   for mark in w.m.marks.used() {
     w.m.n.room.push(
       &out.changes,
@@ -1437,7 +1429,7 @@ positional fn tell(w: &ArmPlaces.Work, s: &Leaves.Work, out: &Emitted.Code) {
   if s.hides { w.m.n.room.push(&out.told, Emitted.Told(at = 0, mark = .secrets, number = 0)) }
   for b in 0..length(w.frame.buffers) {
     let down: u32 = u32(max(i64(w.frame.size) - i64(w.frame.buffers[b] else 0), 0))
-    let number = (u64(down) << 32) | (s.code.buffers.get(b) else 0)
+    let number = Integers.u64_of(high = down, low = s.code.buffers.get(b) else 0)
     w.m.n.room.push(&out.told, Emitted.Told(at = 0, mark = .buffer, number = number))
   }
   for one in w.m.names.used() {

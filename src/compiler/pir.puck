@@ -24,6 +24,7 @@
 /// number for the first in [Step.mark].
 module Pir
 import Arenas
+import Bits
 import Growable
 import Indexes
 import Kinds
@@ -51,13 +52,7 @@ export const most_chained: u32 = 128
 /// [most_leaving] counts them.
 export positional fn arm_depth(nth: u32, arms: u32) -> u32 {
   if arms <= most_chained + 1 { return nth }
-  var left: u32 = sat(arms - 1)
-  var deep: u32 = 0
-  while left != 0 bound 32 {
-    left = left >> 1
-    deep = sat(deep + 1)
-  }
-  return deep
+  return Bits.bit_length(x = sat(arms - 1))
 }
 
 example {
@@ -733,8 +728,15 @@ export fn vector(kind: Kinds.Kind, lanes: u8) -> Type { return Type(kind = kind,
 /// passes make them: no source says what depends on them.
 export positional fn is_broad(of: Type) -> bool {
   let bytes = of.kind.bytes()
-  let whole = of.kind.sort() == .unsigned or of.kind.is_signed()
-  return of.lanes >= 8 and whole and bytes <= 8 and bytes * of.lanes == 64
+  return of.lanes >= 8 and of.kind.is_integer() and bytes <= 8 and bytes * of.lanes == 64
+}
+
+/// The bytes that a value of [of] takes in memory: its lanes, of which there is at least one, side by side.
+export positional fn bytes_of(of: Type) -> u32 in 0..=32 * 255 { return of.kind.bytes() * max(u32(of.lanes), 1) }
+
+/// Whether [of] is one whole number of at most 64 bits.
+export positional fn is_word(of: Type) -> bool {
+  return of.lanes == 1 and of.kind.is_integer() and of.kind.bytes() <= 8
 }
 
 /// Whether [of] is a mask over the lanes of such a value.
@@ -962,6 +964,9 @@ export fn function(of: &Module, symbol: u32) -> Function? {
   let all = of.functions.used()
   return first(for it in all where it.name == symbol)
 }
+
+/// The type of the value [value] of [of], or that of no value for a number that it does not have.
+export positional fn type_of(of: &Body, value: u32) -> Type { return (of.values[value] else Value()).type }
 
 /// The values that [step] reads.
 export fn reads(of: &Body, step: Step) -> [u32] {

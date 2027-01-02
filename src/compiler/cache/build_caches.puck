@@ -76,10 +76,8 @@ export fn close(s: &Cache) {
 export positional fn begin(s: &Cache, name: [u8]) -> bool {
   if not s.is_open { return false }
   s.fresh = false
-  for k in 0..s.packs.count {
-    let one = s.packs.get(k) else { break }
-    if one.name != name { continue }
-    s.pack = k + 1
+  if let k = first_position(for one in s.packs.used() where one.name == name) {
+    s.pack = wrap(k + 1)
     return false
   }
   let own = Pack(name = s.room.copy(name), entries = Lists.List(memory = []))

@@ -58,13 +58,13 @@ export positional fn begins(c: &Writing.Writer, call: &Applications.Call, ready:
     if part == nowhere or c.s.kind(part) != .Handed { continue }
     has_block = true
     for local in Turnings.assigned(&c, part) {
-      if not any(for had in changed.used() { had == local }) { c.work.push(&changed, local) }
+      c.work.push_new(&changed, local)
     }
   }
   let failed = if has_block then Testing.begin_blocks(&c) else nowhere
   var step = ready.step
   step.extra = d.handed.count
-  for _ in ready.blocks { d.room.push(&d.handed, Core.Handed()) }
+  d.room.push_repeated(&d.handed, Core.Handed(), length(ready.blocks))
   let operands = stack(Lists.List(u32))
   d.room.push_all(&operands, ready.operands)
   // What the blocks change begins with what it is here.

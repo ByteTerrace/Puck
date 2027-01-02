@@ -136,7 +136,7 @@ positional unsafe fn task_at(at: u64) -> &[Task] where length(result) == 1 {
 
 unsafe fn work_on(given: ptr) -> u32 {
   let one = &view_from_pointer(&[Task], given, 1)[0]
-  let by = &view_from_pointer(&[Pages.System], one.by, 1)[0]
+  let by = &Pages.system_at(u64(one.by))[0]
   let lemmas = &view_from_pointer(&[RuleProofs.Lemmas], one.lemmas, 1)[0]
   one.is_short = true
   let desk = stack(Arenas.Arena)

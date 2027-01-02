@@ -2,6 +2,7 @@
 /// [query] samples the 27 neighboring cells under an inspection budget and retains the nearest points. Matches the old
 /// engine's FixedSpatialNeighborhood over [Sorts.sort_pairs].
 module SpatialGrid
+import Bits
 import Fnv
 import Sorts
 import Spans
@@ -149,7 +150,7 @@ export fn rebuild(points: [Point], width: fixed64 in finest..=widest, placed: &[
     placed[i] = CellEntry(cell = c, index = p.index, position = p.position)
   }
   // Pack sort keys LSB-first: slot, then cell z, y, and x offsets from `low`.
-  let slot_bits = bits(u32) - u64(lzcnt(top))
+  let slot_bits = u64(Bits.bit_length(x = top))
   let span = wrap(u64(high - low))
   let wide: u64x3 = (bits(u64) - lzcnt(span.x), bits(u64) - lzcnt(span.y), bits(u64) - lzcnt(span.z))
   if slot_bits + sum(wide) > bits(u64) { return none }

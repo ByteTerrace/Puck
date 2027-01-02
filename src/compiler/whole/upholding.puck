@@ -42,6 +42,7 @@ import Enrolling
 import Exhausting
 import Facts
 import Framing
+import Integers
 import Interpreter
 import Kinds
 import Lists
@@ -59,6 +60,7 @@ import Spans
 import Spelling
 import Steps
 import Supplies
+import Texts
 import Types
 import Versions
 import Weighed
@@ -344,8 +346,7 @@ fn all_of(kind: Kinds.Kind) -> u256 {
 // Whether [one] can be less than each number that its kind holds.
 positional fn is_limited(one: Domains.Item) -> bool {
   if one.kind == .bool { return one.span < 1 }
-  let bits = 8 * one.kind.bytes()
-  let all: u256 = greatest(u256) >> clamp(256 - i32(bits), 0, 255)
+  let all = all_of(kind = one.kind)
   if one.span >= all { return false }
   // Of fixed-point numbers with a sign the least of their bits is none.
   return not one.kind.is_fixed() or one.span + 1 < all
@@ -612,7 +613,7 @@ const most_workers: u32 = Crews.most_hands
 const most_claims: u32 = 1 << 20
 
 /// What names the block at the node [node] of the unit [home].
-export positional fn key(home: u32, node: u32) -> u64 { return (u64(home) << 32) | u64(node) }
+export positional fn key(home: u32, node: u32) -> u64 { return Integers.u64_of(high = home, low = node) }
 
 /// How many lines with `=>` there are and what came of them, each once for all of its versions. [dear] counts those of
 /// the proved and tried ones that are refused for their price.
@@ -819,7 +820,7 @@ positional fn price_words(room: &Supplies.Supply, both: Weighed.Both) -> [u32] {
 }
 
 positional fn long_at(words: [u32], at: u32 in 0..price_length) -> u64 {
-  return u64(words[at] else 0) | (u64(words[at + 1] else 0) << 32)
+  return Integers.u64_of(high = words[at + 1] else 0, low = words[at] else 0)
 }
 
 positional fn side_at(words: [u32], at: u32 in 0..=8) -> Weighed.Weight {
@@ -910,7 +911,7 @@ positional fn decide(
 unsafe fn work_on(given: ptr) -> u32 {
   let own = &view_from_pointer(&[Worker], given, 1)[0]
   let s = &view_from_pointer(&[Shared], own.shared, 1)[0]
-  let by = &view_from_pointer(&[Pages.System], s.by, 1)[0]
+  let by = &Pages.system_at(u64(s.by))[0]
   let m = &view_from_pointer(&[Pir.Module], s.module, 1)[0]
   let rows = view_from_pointer(&[u32], s.rows, min(s.symbols, most_symbols))
   let claims = view_from_pointer(&[Claim], s.claims, min(s.count, most_claims))
@@ -1319,7 +1320,7 @@ positional fn says_condition(m: &Pir.Module, c: &Claim, work: &Supplies.Supply) 
   for k in 0..min(length(values), f.params.count) {
     let value = values[k]
     let type = code.type(value)
-    if not Facts.is_word(type) { continue }
+    if not Pir.is_word(type) { continue }
     let all = Bounds.whole(type) else { continue }
     let param = &m.params.used()[u64(f.params.at) + k] else { continue }
     var range = Facts.bounded(&facts, &code, value)
@@ -1470,13 +1471,7 @@ positional fn why_idle(room: &Supplies.Supply, m: &Pir.Module, of: Replacing.Ver
 }
 
 // What a source calls the function [name] of the steps: without its module, and the number of its version.
-positional fn bare(name: [u8]) -> [u8] {
-  let end = first_position(for it in name where it == '\'') else length(name)
-  let whole = name[0..min(end, length(name))]
-  var from: u64 = 0
-  for k in 0..length(whole) { if whole[k] == '.' { from = k + 1 } }
-  return whole[from..]
-}
+positional fn bare(name: [u8]) -> [u8] { return Texts.last_part(name[0..Texts.end_of_part(name, '\'')], '.') }
 
 example { bare("Ways.over'f2") == "over" and bare("steps") == "steps" }
 

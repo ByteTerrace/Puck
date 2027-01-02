@@ -81,7 +81,7 @@ positional fn output(m: &Shell.Shell, asked: &Asked, target: [u8], paths: &Lists
   if (Checkouts.list(&m, paths.used(), &files) else "missing") != "" { return false }
   for path in files.used() {
     let text = m.read(path.text) else { return false }
-    if Texts.find(text = text, part = target) == none { continue }
+    if not Texts.contains(text = text, part = target) { continue }
     let place = unsafe { Files.read(source = text, asked = .tree, by = &m.system) }
     if unsafe { place == null } { return false }
     let file = unsafe { &view_from_pointer(&[Files.File], place, 1)[0] }

@@ -78,10 +78,10 @@ positional fn name_of(which: Services.Standard) -> [u8] {
 }
 
 positional fn refused(why: &SystemErrors.Failure, code: u32, name: [u8]) -> bool {
-  let is_windows = Startup.rules() == .windows
+  why = SystemErrors.of_code(code, Startup.rules() == .windows, name)
   // Without a stream nobody was asked.
-  let kind: SystemErrors.Kind = if code == 0 then .closed else SystemErrors.kind_of(code, is_windows)
-  why = SystemErrors.Failure(kind = kind, code = code, is_windows = is_windows, left = .unknown, path = name)
+  if code == 0 { why.kind = .closed }
+  why.left = .unknown
   return false
 }
 

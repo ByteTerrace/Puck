@@ -23,7 +23,6 @@
 module Draft
 import Bounds
 import Core
-import Divisors
 import Edges
 import Exacts
 import Growable
@@ -210,7 +209,7 @@ export positional fn unit(d: &Draft, at: u32) -> Edges.End {
   let one = d.value(at)
   if one.unit != 0 { return d.number_at(one.unit) }
   let is = d.row(one.type).is
-  return if is.form == .plain and is.kind.is_fixed() then Edges.power(is.kind.fraction()) else Edges.of(1)
+  return if is.form == .plain then Edges.one_of(is.kind) else Edges.of(1)
 }
 
 // Whether the number of the value [at] may lie outside of the type [type].
@@ -463,13 +462,13 @@ export positional fn number(d: &Draft, type: u32, number: i256) -> u32 {
 /// The least number that both [a] and [b] divide: the coarsest unit that has all numbers of either.
 export positional fn common_unit(a: Edges.End, b: Edges.End) -> Edges.End {
   if a == b { return a }
-  return a.quotient(Divisors.common(a, b)).times(b)
+  return a.quotient(Edges.common_divisor(a, b)).times(b)
 }
 
 // What says in a value of [type] that it counts steps of which [unit] are 1: 0 for those of the type itself.
 positional fn unit_index(d: &Draft, type: u32, unit: Edges.End) -> u32 {
   let is = d.row(type).is
-  let own = if is.form == .plain and is.kind.is_fixed() then Edges.power(is.kind.fraction()) else Edges.of(1)
+  let own = if is.form == .plain then Edges.one_of(is.kind) else Edges.of(1)
   return if unit == own then 0 else d.unit_of(unit)
 }
 
@@ -691,10 +690,20 @@ export positional fn make(d: &Draft, type: u32, atoms: [u32]) -> u32 {
 /// The part of the struct value [of] that the member [nth] is, which has the type [type].
 export positional fn part(d: &Draft, of: u32, nth: u32, type: u32) -> u32 {
   let first = d.firsts_of(d.type_of(of))[nth] else 0
-  let count = length(d.atoms_of(type))
-  if count == 1 { return d.atom(of, first) }
+  if length(d.atoms_of(type)) == 1 { return d.atom(of, first) }
+  return d.made_from(of, first, type)
+}
+
+/// Puts behind [to] the single values that a value of [type] is made of, as [of] has them from its single value [first]
+/// on.
+export positional fn push_atoms(d: &Draft, of: u32, first: u32, type: u32, to: &Lists.List(u32)) {
+  for k in 0..length(d.atoms_of(type)) { d.room.push(&to, d.atom(of, wrap(first + u32(k)))) }
+}
+
+/// The value of [type] that is made of the single values of [of] from its single value [first] on.
+export positional fn made_from(d: &Draft, of: u32, first: u32, type: u32) -> u32 {
   let all = stack(Lists.List(u32))
-  for k in 0..count { d.room.push(&all, d.atom(of, wrap(first + u32(k)))) }
+  d.push_atoms(of, first, type, &all)
   return d.make(type, all.used())
 }
 
@@ -855,7 +864,7 @@ positional fn enter_failed(d: &Draft, at: u32) {
     let left = d.lefts.get(way) else break_off()
     way = left.next
     for it in (left.moved.view(d.moved.used()) else []) {
-      if not any(for had in names.used() { had == it.local }) { d.room.push(&names, it.local) }
+      d.room.push_new(&names, it.local)
     }
   }
   let begun = d.values.count
@@ -930,7 +939,7 @@ positional fn go_back(d: &Draft, count: u32) {
 positional fn note_moved(d: &Draft, of: Open) -> Spans.Span {
   let at = d.moved.count
   wrap(d.question += 1)
-  while d.marks.count < d.locals.count and not d.room.short bound nowhere { d.room.push(&d.marks, 0) }
+  d.room.extend_zeroed(&d.marks, d.locals.count)
   let marks = d.marks.used()
   for k in of.log..max(of.log, d.log.count) {
     let one = d.log.get(k) else { break }
@@ -987,7 +996,7 @@ export positional fn computed(d: &Draft, value: u32) {
         let way = d.step(j)
         if way.op != .leave or way.to != of { continue }
         let given = d.reads(way)[nth] else { continue }
-        if not any(for had in all.used() { had == given }) { d.room.push(&all, given) }
+        d.room.push_new(&all, given)
       }
     }
   }

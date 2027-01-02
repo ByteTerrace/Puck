@@ -7,6 +7,7 @@ import CommandLine
 import CommandLines
 import CacheDigests
 import Checkouts
+import Columns
 import Commands
 import Lists
 import Shell
@@ -37,10 +38,6 @@ positional fn add(to: &Count, bytes: u64) {
   sat(to.bytes += bytes)
 }
 
-positional fn is_hex(text: [u8]) -> bool {
-  return all(for c in text { Texts.is_lower_hex(c = c) })
-}
-
 const proved: [[u8]] = ["verdicts", "names", "lines", "trials", "lock"]
 
 // Which file one with the [name] is.
@@ -58,7 +55,7 @@ positional fn sort_of(name: [u8]) -> Sort {
 
 positional fn named(name: [u8]) -> Sort {
   if any(for one in proved where one == name) { return .proved }
-  if length(name) != name_bytes or not is_hex(name) { return .other }
+  if length(name) != name_bytes or not Texts.is_all_lower_hex(name) { return .other }
   // The other digest is half as long, with zeros behind it.
   return if all(for c in name[name_bytes / 2..] { c == '0' }) then .own else .object
 }
@@ -229,15 +226,12 @@ positional fn day_name(m: &Shell.Shell, days: u64) -> [u8] {
 
 // Says [count] in columns, and [what] behind it.
 positional fn say_line(m: &Shell.Shell, count: Count, what: [u8]) {
-  let files = m.room.decimal(count.files)
-  let size = m.room.decimal(count.bytes / 1000000)
-  for text in stack([files, size]) {
-    for _ in 0..sat(8 - length(text)) { Shell.say(" ") }
-    Shell.say(text)
-    unsafe {
-      Shell.say(if address(text) == address(files) then (if count.files == 1 then " file " else " files") else " MB  ")
-    }
-  }
-  Shell.say(what)
-  Shell.say("\n")
+  let line = stack(Lists.List(u8))
+  Columns.put_right(&m.room, &line, m.room.decimal(count.files), 8)
+  m.room.push_all(&line, if count.files == 1 then " file " else " files")
+  Columns.put_right(&m.room, &line, m.room.decimal(count.bytes / 1000000), 8)
+  m.room.push_all(&line, " MB  ")
+  m.room.push_all(&line, what)
+  m.room.push(&line, '\n')
+  Shell.say(line.used())
 }

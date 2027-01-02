@@ -20,6 +20,7 @@ import Stores
 import Supplies
 import Systems
 import Texts
+import Views
 import Workspace
 
 const first_world: [u8] = "pinball"
@@ -180,7 +181,7 @@ positional fn make(m: &Shell.Shell, home: [u8], out: [u8], more: [Shell.Path], c
     add(&m.room, &all, m.room.joined([Performing.shipped, "/objects/", Paths.name_of(one.text)]), text)
   }
   if not put(&m, m.room.joined([out, "/sources"]), all.used()) { return 1 }
-  let digest = m.room.hex(Standing.digest(&m, m.room.joined([program, host, worlds.used(), all.used()])))
+  let digest = m.room.hex(m.room.sha256(m.room.joined([program, host, worlds.used(), all.used()])))
   if not put(&m, m.room.joined([out, "/version"]), digest) { return 1 }
   if carries {
     if not rest_of_tree(&m, home, out, digest) { return 1 }
@@ -241,13 +242,11 @@ positional fn put_tree(m: &Shell.Shell, home: [u8], out: [u8], version: [u8]) ->
   let whole = stack(Lists.List(Shell.Path))
   for one in files.used() { m.room.push(&whole, Shell.Path(text = m.whole(one.text))) }
   m.sort_paths(&whole.used())
-  let once = stack(Lists.List(Shell.Path))
-  for one in whole.used() {
-    if once.count == 0 or (once.get(once.count - 1) else Shell.Path()).text != one.text { m.room.push(&once, one) }
-  }
+  let sorted = whole.used()
+  let kept = Views.drop_repeats(items = sorted, same = (a, b) { a.text == b.text })
   let all = stack(Lists.List(u8))
   add(&m.room, &all, "/web/tree-of", version)
-  return add_sources(&m, once.used(), root, "", &all) and put(&m, m.room.joined([out, "/tree"]), all.used())
+  return add_sources(&m, sorted[0..kept], root, "", &all) and put(&m, m.room.joined([out, "/tree"]), all.used())
 }
 
 // Writes for each folder of worlds a store that a host plays as it is, and the file `plays`, which has a line for each:
@@ -294,7 +293,7 @@ positional fn plays(m: &Shell.Shell, home: [u8], out: [u8], work: [u8], more: [S
       add(&m.room, &bundle, m.room.joined([folder, "/replays/", Paths.name_of(file.text)]), text)
     }
     if not put(&m, m.room.joined([out, "/play/", folder_name]), bundle.used()) { return 1 }
-    for text in stack([folder_name, " ", Paths.name_of(root)]) { m.room.push_all(&plays, text) }
+    m.room.push_parts(&plays, stack([folder_name, " ", Paths.name_of(root)]))
     // The file `edit` of a store has a line for each of its worlds, which begins with the name.
     let edit = m.room.joined([root, "/edit"])
     let listed = m.read(edit) else { return Checkouts.cannot(&m, "read", edit) }

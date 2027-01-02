@@ -24,10 +24,6 @@ struct Extent { bytes: u64 = 0 align: u64 = 1 }
 // as secret from its first secret byte to its last.
 const most_each: u32 = 4096
 
-positional fn up(bytes: u64, align: u64) -> u64 {
-  return Integers.align_up(x = bytes, to = max(align, 1)) else greatest(u64)
-}
-
 // The size of the shape [number], as the layout of state has it (`spec/layout.md` §2).
 positional fn extent(m: &Pir.Module, number: u32) -> Extent depth 64 bound 1 << 20 {
   let shape = m.shapes.get(number) else { return Extent() }
@@ -37,15 +33,18 @@ positional fn extent(m: &Pir.Module, number: u32) -> Extent depth 64 bound 1 << 
   }
   if shape.each != 0 {
     let each = extent(&m, shape.each)
-    return Extent(bytes = sat(max(up(each.bytes, each.align), 1) * shape.count), align = each.align)
+    return Extent(
+      bytes = sat(max(Integers.align_up_sat(x = each.bytes, to = each.align), 1) * shape.count),
+      align = each.align,
+    )
   }
   var made = Extent(align = max(shape.align, 1))
   for part in (shape.parts.view(m.parts.used()) else []) {
     let one = extent(&m, part)
-    made.bytes = sat(up(made.bytes, one.align) + one.bytes)
+    made.bytes = sat(Integers.align_up_sat(x = made.bytes, to = one.align) + one.bytes)
     made.align = max(made.align, one.align)
   }
-  made.bytes = up(made.bytes, made.align)
+  made.bytes = Integers.align_up_sat(x = made.bytes, to = made.align)
   return made
 }
 
@@ -81,7 +80,7 @@ export positional fn ranges(
   }
   if shape.each != 0 {
     let each = extent(&m, shape.each)
-    let stride = max(up(each.bytes, each.align), 1)
+    let stride = max(Integers.align_up_sat(x = each.bytes, to = each.align), 1)
     let much = much(&m, shape.each)
     if much == .nothing { return }
     if much == .all or shape.count > most_each {
@@ -94,7 +93,7 @@ export positional fn ranges(
   var here = at
   for part in (shape.parts.view(m.parts.used()) else []) {
     let one = extent(&m, part)
-    here = sat(at + up(here - at, one.align))
+    here = sat(at + Integers.align_up_sat(x = here - at, to = one.align))
     ranges(&m, &room, part, here, &to)
     here = sat(here + one.bytes)
   }

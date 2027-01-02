@@ -18,10 +18,11 @@
 module BigWords
 import AsciiWords
 import Integers
-import Multipliers
 import Primes
 import SplitMix64
 import Texts
+import Views
+import BitWords
 
 /// Number of bits per word.
 export const word_bits: u64 = 64
@@ -72,7 +73,7 @@ const literal_words = 10
 const priced = 64
 
 positional fn words(to: &[u64; priced], n: u64 in 0..=priced, seed: u64) -> [u64] {
-  for i in 0..n { to[i] = SplitMix64.at(seed = seed, index = i) }
+  SplitMix64.fill(to = to[0..n], seed = seed, of = (draw) { draw })
   return to[0..n]
 }
 
@@ -80,7 +81,7 @@ positional fn words(to: &[u64; priced], n: u64 in 0..=priced, seed: u64) -> [u64
 const priced_digits = priced * digits
 
 positional fn texts(to: &[u8; priced_digits], n: u64 in 0..=priced_digits, seed: u64) -> [u8] {
-  for i in 0..n { to[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
+  SplitMix64.fill(to = to[0..n], seed = seed, of = (draw) { '0' + draw % 10 })
   return to[0..n]
 }
 
@@ -100,9 +101,6 @@ const most_ones = 34
 // Maximum digit count and buffer size in words for generated decimal strings.
 const text_digits = 60
 const text_words = text_digits / digits + 1
-
-// Returns the word of [of] at [at], or 0 above its end.
-positional fn word(of: [u64], at: u64) -> u64 { return of[at] else 0 }
 
 // Counts significant words in the first [n] words of [a].
 fn top(a: [u64], n: u64 in 0..=most_words) -> u64 in 0..=most_words where n <= length(a) and result <= n {
@@ -351,7 +349,7 @@ export fn subtract(a: [u64], b: [u64], out: &[u64]) -> bool {
   let more = max(an, bn)
   var fits = true
   for i in both..more {
-    let s = sub_borrow(a = word(a, i), b = word(b, i), borrow = borrow)
+    let s = sub_borrow(a = BitWords.word_at(a, i), b = BitWords.word_at(b, i), borrow = borrow)
     if i < n { out[i] = s.difference } else if s.difference != 0 { fits = false }
     borrow = s.borrow
   }
@@ -964,7 +962,7 @@ export fn divide_word(a: [u64], by: u64 in 1..=greatest(u64), quotient: &[u64]) 
 // Numbers of a few words.
 workload short(seed: u64, by: u64 in 1..=greatest(u64), n: u32 in 1..=8) {
   let a = stack([u64; 8])
-  for i in 0..n { a[i] = wrap(wrap(seed + i) * Multipliers.golden) }
+  BitWords.fill_sample(to = a[0..n], seed = seed)
   divide_word(a = a[0..n], by = by, quotient = stack([u64; 8])[0..n])
 }
 
@@ -1036,7 +1034,7 @@ export fn divide(n: [u64], d: [u64], quotient: &[u64], remainder: &[u64]) -> boo
     let rest = divide_word(a = n[0..un], by = one, quotient = &quotient) else { return false }
     return set(out = &remainder, value = rest)
   }
-  for i in 0..un { remainder[i] = n[i] }
+  Views.copy_items(to = remainder, from = n[0..un])
   let first = if un < dn then 0 else un - dn + 1
   for i in first..qn { quotient[i] = 0 }
   if first == 0 {
@@ -1393,7 +1391,7 @@ positional fn write_shown(text: [u8], out: &[u8]) -> u64? {
   let shown = text[zeros..]
   let n = length(shown)
   if n > length(out) { return none }
-  for i in 0..n { out[i] = shown[i] }
+  Views.copy(to = out, from = shown)
   return n
 }
 
@@ -1405,7 +1403,7 @@ positional fn write_parts(a: [u64], out: &[u8]) -> u64? {
   let text = stack([u8; 2 * digits * n])
   var end = length(text)
   let rest = stack([u64; most_words])
-  for i in 0..n { rest[i] = a[i] }
+  Views.copy_items(to = rest, from = a[0..n])
   let power = stack([u64; longest_power])
   for i in 0..length(power_32) { power[zeros_of(longest_power) + i] = power_32[i] else { return none } }
   let quotient = stack([u64; most_words])
@@ -1418,7 +1416,7 @@ positional fn write_parts(a: [u64], out: &[u8]) -> u64? {
     let groups = &text[from..end] else { return none }
     write_whole(remainder[0..longest_power], longest_power, &groups)
     end = from + digits
-    for i in 0..n { rest[i] = quotient[i] }
+    Views.copy_items(to = rest, from = quotient[0..n])
     n = top(a = quotient, n = n)
   }
   let last: u64 in 1..=longest_fraction = n else { return none }
@@ -1685,7 +1683,7 @@ const marks: [u8; 6] = ['0', '9', '/', ':', '-', 0xB0]
 // zeros, except that zero itself keeps one digit.
 property(seed: u64, count: u32 in 1..=text_digits, at: u32 in 0..text_digits, mark: u32 in 0..6) {
   let text = stack([u8; text_digits])
-  for i in 0..text_digits { text[i] = '0' + SplitMix64.at(seed = seed, index = i) % 10 }
+  SplitMix64.fill(to = text, seed = seed, of = (draw) { '0' + draw % 10 })
   text[at] = marks[mark]
   let whole = stack([u64; text_words])
   let is_number = at >= count or mark < 2
@@ -1803,8 +1801,8 @@ property(n: u32 in 0..=lengthy, by: u32 in 0..=2 * word_bits, kind: u32 in 0..4)
   // Each shifted word must match the shift of the corresponding pair of input words.
   for i in 0..length(up) {
     let whole = u64(by / word_bits)
-    let high = if i >= whole then word(a, i - whole) else 0
-    let low = if i > whole then word(a, i - whole - 1) else 0
+    let high = if i >= whole then BitWords.word_at(a, i - whole) else 0
+    let low = if i > whole then BitWords.word_at(a, i - whole - 1) else 0
     up[i] == upper(wrap(Integers.u128_of(high = high, low = low) << (by % word_bits)))
   }
 }
@@ -1893,12 +1891,6 @@ example {
   not read_decimal(text = "", out = power)
 }
 
-// Returns whether every word of [of] still holds the sentinel value 7.
-positional fn is_untouched(of: [u64]) -> bool {
-  for word in of { if word != 7 { return false } }
-  return true
-}
-
 example {
   // Numbers of [most_words] words work in every function. One word more is refused, and nothing is written.
   let words = stack([u64; most_words + 1])
@@ -1932,7 +1924,7 @@ example {
   not shift_left(a = long, by = 1, out = out) and not shift_left(a = half, by = 1, out = room)
   not shift_right(a = long, by = 1, out = out) and not shift_right(a = half, by = 1, out = room)
   not read_decimal(text = "1", out = room)
-  is_untouched(room) and is_untouched(more)
+  all(for word in room { word == 7 }) and all(for word in more { word == 7 })
 
   significant(a = a) == most_words and bits(a = a) == most_words * word_bits and compare(a = a, b = a) == 0
   set(out = out, value = 1) and compare(a = out, b = [1]) == 0

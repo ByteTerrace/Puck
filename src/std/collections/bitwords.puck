@@ -40,6 +40,7 @@
 ///
 /// [Grids] uses these sets to represent cells. For shared updates see [AtomicBitSets].
 module BitWords
+import Bits
 import Multipliers
 
 /// Each word holds this many membership bits.
@@ -61,9 +62,27 @@ const short_bits: u32 = 8
 // Words of a long set, for the cost of each further word.
 const long_words: u32 = 1024
 
-// Sets roughly half the bits of each word.
-fn fill_sample(to: &[u64], seed: u64) {
+/// Fills [to] with words of which about half the bits are set, for a workload or a test: word `i` is `seed + i` times
+/// [Multipliers.golden], both wrapped. An empty view stays as it is.
+export fn fill_sample(to: &[u64], seed: u64) {
   for i in 0..length(to) { to[i] = wrap(wrap(seed + i) * Multipliers.golden) }
+}
+
+example {
+  let words = stack([u64; 2])
+  fill_sample(to = words, seed = 1)
+  words[0] == Multipliers.golden and words[1] == wrap(2 * Multipliers.golden)
+  fill_sample(to = words[0..0], seed = 7)
+  words[0] == Multipliers.golden
+}
+
+/// Returns word [at] of [of], or 0 past its end: a set has no number there.
+export positional fn word_at(of: [u64], at: u64) -> u64 { return of[at] else 0 }
+
+example {
+  let words = stack([u64; 2])
+  words[1] = 7
+  word_at(words, 1) == 7 and word_at(words, 2) == 0 and word_at(words[0..0], 0) == 0
 }
 
 // Pick a number or the range between two numbers for a workload.
@@ -251,13 +270,8 @@ export fn each(of: [u64], do: fn(number: u32)) -> bool extra {
   let fits = can_walk(words = length(of))
   if fits {
     for i in 0..length(of) {
-      var left = of[i]
-      // Each iteration clears one bit, so `left` is nonzero and tzcnt is at most 63. Even in the last word the
-      // sum fits in u32. The checker still allows tzcnt(0) here.
-      for _ in 0..popcount(left) {
-        do(number = wrap(u32(i * word_bits + tzcnt(left))))
-        left = left & (left - 1)
-      }
+      // Even in the last word the sum fits in u32.
+      Bits.each(of = of[i], do = (bit) { do(number = wrap(u32(i * word_bits + bit))) })
     }
   }
   return fits
@@ -833,8 +847,6 @@ workload usual(seed: u64, which: u32 in 0..length(sizes)) {
 const test_words: u32 = 40
 const test_bits: u32 = test_words * word_bits
 
-positional fn same(a: u32?, b: u32?) -> bool { return a == b }
-
 fn is_set(of: [u64], number: u32) -> bool { return ((of[number / word_bits] else 0) >> (number % word_bits)) % 2 == 1 }
 
 const nibble_bits: [u8; 16] = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4]
@@ -969,15 +981,15 @@ property(numbers: [u64], others: [u64], number: u32 in 0..test_bits + 70, densit
     set[i] = if density == 0 then numbers[i] else if density == 1 then numbers[i] & other else numbers[i] | ~other
   }
   let all = &set[0..n]
-  same(first(of = all), least_from(of = all, n = 0, is_in = true))
-  same(next(of = all, after = number), least_from(of = all, n = u64(number) + 1, is_in = true))
-  same(first_from(of = all, from = number), least_from(of = all, n = number, is_in = true))
-  same(last(of = all), greatest_below(of = all, n = test_bits))
-  same(previous(of = all, before = number), greatest_below(of = all, n = number))
-  same(first_absent(of = all), least_from(of = all, n = 0, is_in = false))
-  same(next_absent(of = all, after = number), least_from(of = all, n = u64(number) + 1, is_in = false))
+  first(of = all) == least_from(of = all, n = 0, is_in = true)
+  next(of = all, after = number) == least_from(of = all, n = u64(number) + 1, is_in = true)
+  first_from(of = all, from = number) == least_from(of = all, n = number, is_in = true)
+  last(of = all) == greatest_below(of = all, n = test_bits)
+  previous(of = all, before = number) == greatest_below(of = all, n = number)
+  first_absent(of = all) == least_from(of = all, n = 0, is_in = false)
+  next_absent(of = all, after = number) == least_from(of = all, n = u64(number) + 1, is_in = false)
   next(of = all, after = greatest(u32)) == none and next_absent(of = all, after = greatest(u32)) == none
-  previous(of = all, before = 0) == none and same(previous(of = all, before = greatest(u32)), last(of = all))
+  previous(of = all, before = 0) == none and previous(of = all, before = greatest(u32)) == last(of = all)
 }
 
 // Ranges, including those that start or end beyond the storage.

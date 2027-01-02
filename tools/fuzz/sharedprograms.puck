@@ -3,10 +3,12 @@
 /// reads by the other: in branches, in loops and through functions that it calls. The model has each number of all
 /// things in one row of cells and a name is a place in it, so there it makes no difference how many names a thing has.
 module SharedPrograms
+import Bits
 import Decisions
 import Lists
 import RoomPrograms
 import Supplies
+import Multipliers
 
 // Where a number lies. The first five are members, the others are in a view or a row, at a place that may not be there.
 export enum Base: u8 {
@@ -542,7 +544,7 @@ positional fn put_value(p: &Program, one: Value) {
   }
 }
 
-positional fn indent(p: &Program, level: u32) { for _ in 0..1 + min(level, 6) { p.room.push_all(&p.body, "  ") } }
+positional fn indent(p: &Program, level: u32) { p.room.push_repeated(&p.body, ' ', u64(2 * (1 + min(level, 6)))) }
 
 // Writes that the place [one] gets [value], and before that what it holds already if it [adds]. A value for a view gets
 // a name first, because behind the question whether the place is there nothing asks it again.
@@ -917,16 +919,20 @@ const sweep_texts: [[u8]] = [
   "for e in 0..length(#a) { if #a[e] & 2 == 0 { #a[e] = #m } }",
 ]
 
+// Writes [text] as a line of the body, and has [put] write what the letter behind each `#` stands for.
+positional fn put_filled(p: &Program, text: [u8], put: fn(c: u8)) {
+  var is_code = false
+  for c in text {
+    if is_code { put(c = c) } else if c != '#' { p.room.push(&p.body, c) }
+    is_code = not is_code and c == '#'
+  }
+  p.room.push_all(&p.body, "\n")
+}
+
 positional fn write_sweep(p: &Program, one: Step) {
   let to = &p.body
-  var is_code = false
   let text = sweep_texts[one.n % sweeps] else { return }
-  for c in text {
-    if not is_code {
-      if c == '#' { is_code = true } else { p.room.push(&p.body, c) }
-      continue
-    }
-    is_code = false
+  put_filled(&p, text, (c) {
     match c {
       'a' { put_base(&p, one.view) }
       'b' { put_base(&p, one.second) }
@@ -939,8 +945,7 @@ positional fn write_sweep(p: &Program, one: Step) {
       }
       else { }
     }
-  }
-  p.room.push_all(&to, "\n")
+  })
 }
 
 // The ways to write one place in each turn. In a text `#a` is a view of numbers with 32 bits, `#c` one of bytes, `#x` and
@@ -965,14 +970,8 @@ const keep_texts: [[u8]] = [
 
 positional fn write_keep(p: &Program, one: Step, at: u32) {
   let to = &p.body
-  var is_code = false
   let text = keep_texts[one.n % keeps] else { return }
-  for c in text {
-    if not is_code {
-      if c == '#' { is_code = true } else { p.room.push(&p.body, c) }
-      continue
-    }
-    is_code = false
+  put_filled(&p, text, (c) {
     match c {
       'a' { put_base(&p, one.view) }
       'c' { put_base(&p, one.bytes) }
@@ -990,8 +989,7 @@ positional fn write_keep(p: &Program, one: Step, at: u32) {
       'i' { p.room.push_number(&to, at) }
       else { }
     }
-  }
-  p.room.push_all(&to, "\n")
+  })
 }
 
 // How a function chooses a view of the rows `a` and `b` of its frame, and how it reads there. Nothing behind the choice
@@ -1127,7 +1125,7 @@ positional fn write_widths(p: &Program, one: Widths, at: u32) {
 // What that returns: a byte after the other, so that no loop here is like the one that is tried.
 positional fn run_widths(n: u32, one: Widths) -> u64 {
   let row = stack([u8; 2 * widest_row])
-  for i: u32 in 0..2 * widest_row { row[i] = wrap(u8(wrap(wrap(n + i) * 0x9E3779B1) >> 24)) }
+  for i: u32 in 0..2 * widest_row { row[i] = wrap(u8(wrap(wrap(n + i) * Multipliers.golden_prime) >> 24)) }
   let all = if one.is_known then one.most else one.most - min(one.less, one.most)
   for i: u32 in 0..all {
     let x = number_in(row, one.from_at + one.from * (if one.from_back then all - 1 - i else i), one.from)
@@ -1471,7 +1469,7 @@ positional fn draw_call(p: &Program, number: u32 in 1..=6) {
 
 positional fn low(x: u64) -> u32 { return wrap(u32(x ^ (x >> 32))) }
 
-positional fn cut(x: u64, bits: u32) -> u64 { return if bits >= 64 then x else x & ((1u64 << min(bits, 63)) - 1) }
+positional fn cut(x: u64, bits: u32) -> u64 { return x & Bits.low_mask(count = min(bits, 64)) }
 
 // How many bits the cell [i] has.
 positional fn bits_in(i: u32) -> u32 {

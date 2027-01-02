@@ -6,6 +6,7 @@
 /// [Utf16.to_name] writes it.
 module WinDisk implements Disk
 import Bytes
+import Integers
 import Paths
 import Services
 import Utf16
@@ -200,7 +201,7 @@ fn behind(path: [u8], here: [u8], room: &[u8], to: &[u16]) -> Services.Answer {
   }
   let count = at + length(units)
   to[count] = '\0' else { return Services.Answer(code = too_long) }
-  for i in 0..count { if to[i] == '/' { to[i] = '\\' } }
+  Views.replace(items = &to[0..count], value = '/', with = '\\')
   return Services.Answer(value = count)
 }
 
@@ -774,7 +775,7 @@ const steps_per_second: i64 = 10000000
 
 // The time in the words from [at] on, in nanoseconds since 1970.
 positional fn time_at(words: &[u32; information_words], at: u32 in 0..information_words - 1) -> i64 {
-  let steps: i64 = wrap((u64(words[at + 1]) << 32) | words[at])
+  let steps: i64 = wrap(Integers.u64_of(high = words[at + 1], low = words[at]))
   return sat(sat(steps - from_1601 * steps_per_second) * 100)
 }
 
@@ -802,7 +803,7 @@ export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
     Services.Answer(code = said_of)
   }).code
   if code != 0 { return code }
-  var bytes = (u64(words[8]) << 32) | words[9]
+  var bytes = Integers.u64_of(high = words[8], low = words[9])
   // The size of a link is that of where it leads, as on Linux and as Git for Windows has it. A junction keeps 0.
   if not follows and kind.value == u32(Services.Kind.link) {
     let leads = read_link(path = path, to = stack([u8; 1]))
@@ -814,7 +815,7 @@ export fn look_at(path: [u8], follows: bool, to: &Services.Seen) -> u32 {
     changed = time_at(words, 1),
     written = time_at(words, 5),
     disk = words[7],
-    number = (u64(words[11]) << 32) | words[12],
+    number = Integers.u64_of(high = words[11], low = words[12]),
   )
   return 0
 }
@@ -888,7 +889,7 @@ fn leads_to_folder(path: [u8], target: [u8]) -> bool {
   if done.code == 0 and done.value != 0 and done.value < longest {
     let real = Utf16.to_name(units = units[0..min(done.value, longest)], to = &name) else ""
     let text = &name[0..min(length(real), length(name))]
-    for i in 0..length(text) { if text[i] == '\\' { text[i] = '/' } }
+    Views.replace(items = text, value = '\\', with = '/')
     let goal = behind(path = target, here = plain(path = text), room = &room, to = &units)
     if goal.code == 0 {
       let attributes = unsafe { GetFileAttributesW(path = address(units)) }
@@ -927,7 +928,7 @@ unsafe fn linked(name: ptr, count: u64, target: [u8], flags: u32) -> Services.An
     let end = length(units)
     if end < longest {
       goal[end] = '\0' else { }
-      for i in 0..end { if goal[i] == '/' { goal[i] = '\\' } }
+      Views.replace(items = &goal[0..end], value = '/', with = '\\')
       code = if CreateSymbolicLinkW(path = name, target = all, flags = flags) != 0 then 0 else said()
     }
   } else if length(target) < longest {
@@ -1004,7 +1005,7 @@ unsafe fn link_target(buffer: ptr, got: u32, text: &[u8], to: &[u8]) -> Services
   let units = view_from_pointer(&[u16], buffer + names_at + at, bytes / 2)
   let made = Utf16.to_name(units = units, to = &text) else { return Services.Answer(code = too_long) }
   let own = &text[0..min(length(made), length(text))]
-  for i in 0..length(own) { if own[i] == '\\' { own[i] = '/' } }
+  Views.replace(items = own, value = '\\', with = '/')
   let target: [u8] = if head.flags & symbolic_link_relative != 0 then own else plain(path = own)
   if length(target) <= length(to) { Views.copy(to = &to, from = target) }
   return Services.Answer(value = length(target))

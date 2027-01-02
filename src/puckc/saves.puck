@@ -8,18 +8,9 @@ import Lists
 import RunRecords
 import Shell
 import Texts
-import Sha256
 import Views
 
 const folders: [[u8]] = ["/index-a", "/index-b", "/asleep-a", "/asleep-b"]
-const zeros: [u8; 32] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
-
-// The SHA-256 of [bytes].
-positional fn sha256(m: &Shell.Shell, bytes: [u8]) -> [u8] {
-  let made: &[u8] = m.room.zeros(32)
-  if let out = &made[0..32] { Sha256.hash(data = bytes, out = out) }
-  return made
-}
 
 /// Whether there is a store in [root].
 export positional fn is_store(m: &Shell.Shell, root: [u8]) -> bool {
@@ -29,14 +20,14 @@ export positional fn is_store(m: &Shell.Shell, root: [u8]) -> bool {
 positional fn is_whole(m: &Shell.Shell, bytes: [u8]) -> bool {
   if length(bytes) < 48 { return false }
   let end = length(bytes) - 32
-  return sha256(&m, bytes[0..end]) == bytes[end..]
+  return m.room.sha256(bytes[0..end]) == bytes[end..]
 }
 
 // Whether [one] is of the world of [family] whose id begins with the text [id], or without one of the world that runs by
 // itself.
 positional fn is_meant(m: &Shell.Shell, one: &Installs.World, family: [u8], id: [u8]) -> bool {
   if Identities.family(of = &one.identity) != family { return false }
-  if id == "" { return one.identity.maker == zeros }
+  if id == "" { return not Identities.is_started(of = &one.identity) }
   let own = stack([u8; 32])
   one.identity.world_id(own)
   return (m.room.hex(own)[0..length(id)] else "") == id
@@ -76,7 +67,7 @@ export positional fn find(m: &Shell.Shell, root: [u8], family: [u8], id: [u8], t
 export positional fn bytes_of(m: &Shell.Shell, root: [u8], digest: [u8]) -> [u8]? {
   let path = m.room.joined([root, "/saves/", m.room.hex(digest)])
   let bytes = m.read(path) else { return none }
-  if sha256(&m, bytes) != digest { return none }
+  if m.room.sha256(bytes) != digest { return none }
   return bytes
 }
 

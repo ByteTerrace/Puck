@@ -5,6 +5,7 @@ import Pages
 import Paths
 import Services
 import Utf16
+import Views
 
 unsafe {
   foreign win64 "kernel32.dll" {
@@ -48,6 +49,12 @@ const filetime_1970: u64 = 116444736000000000  // 1970 as a `FILETIME`, which co
 const filetime_step = 100                      // the nanoseconds of one step of a `FILETIME`
 const variable_units = 512                     // of the name of a variable, with the NUL
 const library_units = 32                       // of the name of a library, with the NUL
+
+/// What Windows said last, of a call that failed. It is never 0, so that a refusal never looks like none.
+export fn said() -> u32 {
+  let code = unsafe { GetLastError() }
+  return if code == 0 then gen_failure else code
+}
 
 // Calls [does] with room for [longest] units.
 fn with_room(does: fn(at: ptr) -> Services.Answer) -> Services.Answer {
@@ -203,7 +210,7 @@ fn plain(count: u32, path: &[u16; longest], to: &[u8]) -> Services.Answer {
   let code = unsafe { GetLastError() }
   if count == 0 { return Services.Answer(code = max(code, gen_failure)) }
   if count >= longest { return Services.Answer(code = filename_exced_range) }
-  for i in 0..count { if path[i] == '\\' { path[i] = '/' } }
+  Views.replace(items = &path[0..count], value = '\\', with = '/')
   var from: u32 = 0
   if starts(units = path, front = "//?/") {
     from = 4
@@ -228,12 +235,9 @@ export unsafe fn open_memory(start: ptr, to: &Pages.System) {
 }
 
 // Finds a function of a library of Windows itself, and never one in the folder of the program.
-unsafe fn found(library: ptr, name: ptr) -> ptr {
+unsafe fn found(library: [u8], name: ptr) -> ptr {
   let file = stack([u16; library_units])
-  for i in 0..library_units - 1 {
-    file[i] = load(u8, library + i)
-    if file[i] == '\0' { break }
-  }
+  Utf16.widen(text = library, to = file)
   let opened = LoadLibraryExW(name = address(file), file = null, flags = load_library_search_system32)
   return if opened == null then null else GetProcAddress(library = opened, name = name)
 }

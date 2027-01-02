@@ -28,7 +28,7 @@ import Pens
 import PlanDigests
 import Polishing
 import Processors
-import Sha256
+import Readers
 import Shell
 import SourceFacts
 import Sourcing
@@ -90,8 +90,6 @@ export struct Planned {
   is_too_narrow: bool = false
 }
 
-const sign: [u8] = "/src/std/memory/memory.puck"
-
 /// Takes `--out` and `--platform` of [typed] into [asked].
 export positional fn take_target(typed: &CommandLines.Parsed, asked: &Asked) {
   if let out = CommandLines.value(&typed, CommandLine.opt_out) { asked.out = out }
@@ -118,7 +116,9 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   let folder = m.room.joined([asked.out, "/o"])
   Shell.make_folders(folder)
   let w = stack(Worldmaking.Maker)
-  if not Worldmaking.open(&w, &m.system) { return refuse("the system gives no memory", "", 1) }
+  if not Worldmaking.open(&w, &m.system) {
+    return Checkouts.refuse(first = "the system gives no memory", second = "", third = "")
+  }
   add_all(&m, &w, sources.used())
   let order = stack(Worldmaking.Order(target = asked.target, windows = asked.is_windows, crew = Commands.deep_crew(&m)))
   let system: [u8] = if asked.is_windows then "windows" else "linux"
@@ -143,31 +143,9 @@ export positional fn build(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32 
   return m.cache_judged(0)
 }
 
-/// Says why a command does nothing, and returns its exit code [code].
-export positional fn refuse(first: [u8], second: [u8], code: u32) -> u32 {
-  Shell.warn("puckc: ")
-  Shell.warn(first)
-  Shell.warn(second)
-  Shell.warn("\n")
-  return code
-}
-
 /// The folder of the code tables of the processor that [asked] makes for.
 export positional fn processor(asked: &Asked) -> [u8] {
   return Processors.names[u32(Targets.row(asked.target).processor)]
-}
-
-// The folder of the checkout: the nearest above the folder that the command runs in, or above the program.
-positional fn home(m: &Shell.Shell) -> [u8] {
-  for from in stack([m.here, Paths.folder_of(m.own_path())]) {
-    var at = from
-    for _ in 0..64 {
-      if Shell.is_file(m.room.joined([at, sign])) { return at }
-      if at == "" { break }
-      at = Paths.folder_of(at)
-    }
-  }
-  return ""
 }
 
 /// Reads the sources that [paths] name into [to] as asked ones, and behind them those of the standard library, which a
@@ -191,17 +169,19 @@ export positional fn gather_for(
     } else if Shell.is_file(path) {
       m.room.push(&files, Shell.Path(text = path))
     } else {
-      if not m.room.short { let _ = refuse("file or directory not found: ", one.text, 2) }
+      if not m.room.short {
+        let _ = Checkouts.refuse(first = "file or directory not found: ", second = one.text, third = "")
+      }
       return false
     }
   }
-  if let chosen = system { Systems.runtime(&m, home(&m), chosen, &files) }
+  if let chosen = system { Systems.runtime(&m, Checkouts.home(&m), chosen, &files) }
   for file in files.used() {
     if any(for had in to.used() { had.path == file.text }) { continue }
     let text = m.read(file.text) else { return Checkouts.cannot(&m, "read", file.text) == 0 }
     m.room.push(&to, Source(path = file.text, text = text, is_asked = true))
   }
-  let root = home(&m)
+  let root = Checkouts.home(&m)
   if root == "" { return true }
   let library = stack(Lists.List(Shell.Path))
   if not Checkouts.list_library(&m, root, &library) { return false }
@@ -212,6 +192,21 @@ export positional fn gather_for(
     m.room.push(&to, Source(path = file.text, text = text))
   }
   return true
+}
+
+/// Reads behind [to] the sources of the system's program that `--program` names in [typed], if it names one. They are
+/// there for what the named files import, so none of them is asked. Returns the exit code where the command ends here,
+/// once it said why.
+export positional fn gather_program(m: &Shell.Shell, typed: &CommandLines.Parsed, to: &Lists.List(Source)) -> u32? {
+  let word = CommandLines.value(&typed, CommandLine.opt_program) else { return none }
+  let beside = stack(Lists.List(Shell.Path))
+  if let why = Systems.put_program(&m, Checkouts.home(&m), word, &beside) {
+    return Checkouts.refuse(first = why, second = "", third = "")
+  }
+  let named = to.count
+  if not gather(&m, beside.used(), &to) { return CommandLine.failed }
+  for k in named..max(named, to.count) { if let one = &to.used()[k] { one.is_asked = false } }
+  return none
 }
 
 // Has [w] take each of [sources] and the files beside them that their constants name.
@@ -304,9 +299,7 @@ positional fn object(m: &Shell.Shell, folder: [u8], digest: [u8]) -> [u8]? {
 
 /// The digest of [bytes] as text.
 export positional fn digest_of(m: &Shell.Shell, bytes: [u8]) -> [u8] {
-  let digest = stack([u8; 32])
-  Sha256.hash(data = bytes, out = &digest)
-  return m.room.hex(digest)
+  return m.room.hex(m.room.sha256(bytes))
 }
 
 /// Writes [bytes] into [folder] under their digest, and returns that as text, or nothing once it said that it cannot.
@@ -399,7 +392,7 @@ export positional fn made(
 ) -> bool {
   let w = stack(Worldmaking.Maker)
   if not Worldmaking.open(&w, &m.system) {
-    let _ = refuse("out of memory", "", 1)
+    let _ = Checkouts.refuse(first = "out of memory", second = "", third = "")
     return false
   }
   add_all(&m, &w, sources)
@@ -570,13 +563,12 @@ positional fn put_plan(
   }
   m.room.push_all(&to, "\n")
   // Each name has its length before it.
-  var rest = dropped
-  while length(rest) >= 2 bound 1 << 20 {
-    let count = u64(rest[0]) | (u64(rest[1]) << 8)
+  let names = stack(Readers.Reader)
+  names.open(dropped)
+  while length(names.rest) >= 2 bound 1 << 20 {
     m.room.push_all(&to, "  switching to this plan drops ")
-    m.room.push_all(&to, rest[2..(2 + count)] else "")
+    m.room.push_all(&to, names.string())
     m.room.push_all(&to, "\n")
-    rest = rest[(2 + count)..] else ""
   }
   if one.is_node { return }
   let layouts = stack(Lists.List(Holdings.Layout))

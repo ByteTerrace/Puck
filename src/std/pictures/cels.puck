@@ -19,6 +19,7 @@ module Cels
 import Lattices
 import Paints
 import Perlin
+import Vectors
 
 /// The light of one picture.
 export struct Hour {
@@ -56,7 +57,9 @@ export const danger: float32x3 = (0.86, 0.03, 0.025)
 export const kingfisher: float32x3 = (0, 0.52, 0.56)
 
 /// From one colour to another, and no further.
-export positional fn mix(a: float32x3, b: float32x3, t: float32) -> float32x3 { return a + (b - a) * clamp(t, 0, 1) }
+export positional fn mix(a: float32x3, b: float32x3, t: float32) -> float32x3 {
+  return Vectors.lerp(a = a, b = b, t = clamp(t, 0, 1))
+}
 
 /// The tear of every edge, about -1 to 1. It is drawn out along x, as a dry brush goes, and [at] counts strokes: one
 /// unit is as thick as a stroke. Add it to whatever decides where an edge is.
@@ -67,10 +70,17 @@ export positional fn torn(at: float32x2) -> float32 {
   return broad * 1.2 + hairs * 0.55
 }
 
+/// A number from 0 to below 1 that follows from a place, for specks and soft blots in a picture: the same place gives
+/// the same number, and places beside each other give numbers that look unrelated. A card need not give the same bits
+/// as another one, so nothing that a tick decides may hang on it.
+export positional fn lot(p: float32x2) -> float32 {
+  let a = fract(p * (0.1731, 0.3173))
+  return fract((a.x + 3.31) * (a.y + 2.94) * (a.x + a.y + 0.37) * 7.13)
+}
+
 /// 0 below an [edge] and 1 above it, with no more between them than the pixel needs.
 export positional fn held(value: float32, edge: float32, pixel: float32) -> float32 {
-  let t = clamp((value - edge) / (pixel * 1.5) + 0.5, 0, 1)
-  return t * t * (3 - 2 * t)
+  return Vectors.eased((value - edge) / (pixel * 1.5) + 0.5)
 }
 
 export positional fn shaded(hour: Hour, paint: float32x3) -> float32x3 { return paint * hour.through + hour.sky }

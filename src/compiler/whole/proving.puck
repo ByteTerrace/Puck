@@ -32,7 +32,6 @@ import Shell
 import Sourcing
 import Supplies
 import Swaps
-import Systems
 import Texts
 import Types
 import Upholding
@@ -44,7 +43,7 @@ export positional fn proofs(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   let compare = CommandLines.given(&typed, CommandLine.opt_passes)
   let calls = CommandLines.given(&typed, CommandLine.opt_calls)
   if let first = paths.get(0) {
-    if Texts.find(text = first.text, part = "=>") != none {
+    if Texts.contains(text = first.text, part = "=>") {
       if paths.count != 1 or calls or compare or CommandLines.given(&typed, CommandLine.opt_program) {
         return Checkouts.refuse(first = "supply the rule alone", second = "", third = "")
       }
@@ -53,15 +52,7 @@ export positional fn proofs(m: &Shell.Shell, typed: &CommandLines.Parsed) -> u32
   }
   let sources = stack(Lists.List(Assembling.Source))
   if not Assembling.gather(&m, paths.used(), &sources) { return CommandLine.failed }
-  if let word = CommandLines.value(&typed, CommandLine.opt_program) {
-    let beside = stack(Lists.List(Shell.Path))
-    if let why = Systems.put_program(&m, Checkouts.home(&m), word, &beside) {
-      return Checkouts.refuse(first = why, second = "", third = "")
-    }
-    let first = sources.count
-    if not Assembling.gather(&m, beside.used(), &sources) { return CommandLine.failed }
-    for k in first..max(first, sources.count) { if let one = &sources.used()[k] { one.is_asked = false } }
-  }
+  if let code = Assembling.gather_program(&m, &typed, &sources) { return code }
   let h = stack(Making.Making)
   if not Making.open(&h, &m.system) { return Checkouts.refuse(first = "out of memory", second = "", third = "") }
   h.program.lines_known = LineBooks.of(&m)

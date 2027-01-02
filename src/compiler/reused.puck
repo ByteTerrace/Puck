@@ -25,18 +25,14 @@ const rbp: u8 = 5
 // The registers that a call may change: rax, rcx, rdx, rsi, rdi and r8 to r11.
 const of_calls: u32 = 0xFC7
 const mov: u8 = Notes.mov
-const lea: u16 = named("lea")
-const call: u16 = named("call")
-const test: u16 = named("test")
-const ret: u16 = named("ret")
+const lea: u16 = Instructions.row_of("lea")
+const call: u16 = Instructions.row_of("call")
+const test: u16 = Instructions.row_of("test")
+const ret: u16 = Instructions.row_of("ret")
 const with_compare: u8 = 7
 const every_register = 0xFFFF         // the 16 general ones, a bit each
 // How far in front of a zero the comparison can stand.
 const most_between: u32 = Notes.most_ahead - 1
-
-positional fn named(name: [u8]) -> u16 {
-  return (Instructions.find(name = name) else Instructions.Named(row = Instructions.no_row, member = 0)).row
-}
 
 /// The words of the frame that values have: from [low] bytes behind rbp up to [high], and those from 16 on, where the
 /// caller put arguments.

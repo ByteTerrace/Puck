@@ -3,11 +3,10 @@
 module Arm64Listing
 import Arenas
 import Arm64Instructions
+import Listing
 import Lists
 import Supplies
 import Texts
-
-positional fn say(r: &Supplies.Supply, to: &Lists.List(u8), text: [u8]) { r.push_all(&to, text) }
 
 // The conditions, the extensions and the shifts by their numbers (Arm ARM C1.2.4, C1.2.3).
 const conditions = "eq ne cs cc mi pl vs vc hi ls ge lt gt le al nv"
@@ -40,13 +39,6 @@ const system_names: [[u8]] = [
 const first_counter: u32 = 0x5F40
 const event_counters: u32 = 31
 
-// [value] in lowercase hexadecimal digits after 0x.
-positional fn put_hex(r: &Supplies.Supply, to: &Lists.List(u8), value: u64) {
-  r.push_all(&to, "0x")
-  let digits = stack([u8; Texts.longest_number])
-  r.push_all(&to, Texts.hexadecimal(value = value, least = 1, capitals = false, to = digits))
-}
-
 // The number behind the last `*` of [token], or 1.
 positional fn counted(token: [u8]) -> u32 in 0..=4096 {
   var found: u32 in 0..=4096 = 1
@@ -74,10 +66,10 @@ positional fn get(o: One, letter: u8) -> u32 { return Arm64Instructions.field(o.
 // A general register of 8 bytes if [wide], in which 31 is the stack pointer if [stack].
 positional fn put_general(r: &Supplies.Supply, to: &Lists.List(u8), number: u32, wide: bool, stack: bool) {
   if number == Arm64Instructions.zero_register {
-    say(&r, &to, if stack then (if wide then "sp" else "wsp") else if wide then "xzr" else "wzr")
+    r.push_all(&to, if stack then (if wide then "sp" else "wsp") else if wide then "xzr" else "wzr")
     return
   }
-  say(&r, &to, if wide then "x" else "w")
+  r.push_all(&to, if wide then "x" else "w")
   r.push_number(&to, number)
 }
 
@@ -91,7 +83,7 @@ positional fn shifted_size(coded: u32) -> u32 in 0..=3 {
 positional fn put_lanes(r: &Supplies.Supply, to: &Lists.List(u8), o: One, form: [u8]) {
   let kind = form[0] else ' '
   if length(form) != 1 or Texts.is_digit(c = kind) {
-    say(&r, &to, form)
+    r.push_all(&to, form)
     return
   }
   let whole = o.get('q') == 1
@@ -115,7 +107,7 @@ positional fn put_lanes(r: &Supplies.Supply, to: &Lists.List(u8), o: One, form: 
 positional fn put_lane(r: &Supplies.Supply, to: &Lists.List(u8), o: One, register: u32, by_number: bool) {
   let chosen = o.get('x')
   let size: u32 = min(tzcnt(chosen | 16), 3)
-  say(&r, &to, "v")
+  r.push_all(&to, "v")
   r.push_number(&to, register)
   r.push(&to, '.')
   r.push(&to, lanes[size])
@@ -125,33 +117,31 @@ positional fn put_lane(r: &Supplies.Supply, to: &Lists.List(u8), o: One, registe
 }
 
 positional fn put_system(r: &Supplies.Supply, to: &Lists.List(u8), bits: u32) {
-  for k in 0..length(system_bits) {
-    if system_bits[k] == bits {
-      say(&r, &to, system_names[k])
-      return
-    }
-  }
-  if bits >= first_counter and bits < first_counter + event_counters {
-    say(&r, &to, "pmevcntr")
-    r.push_number(&to, bits - first_counter)
-    say(&r, &to, "_el0")
+  if let name = first(for k in 0..length(system_bits) where system_bits[k] == bits { system_names[k] }) {
+    r.push_all(&to, name)
     return
   }
-  say(&r, &to, "s")
+  if bits >= first_counter and bits < first_counter + event_counters {
+    r.push_all(&to, "pmevcntr")
+    r.push_number(&to, bits - first_counter)
+    r.push_all(&to, "_el0")
+    return
+  }
+  r.push_all(&to, "s")
   r.push_number(&to, 2 + ((bits >> 14) & 1))
-  say(&r, &to, "_")
+  r.push_all(&to, "_")
   r.push_number(&to, (bits >> 11) & 7)
-  say(&r, &to, "_c")
+  r.push_all(&to, "_c")
   r.push_number(&to, (bits >> 7) & 15)
-  say(&r, &to, "_c")
+  r.push_all(&to, "_c")
   r.push_number(&to, (bits >> 3) & 15)
-  say(&r, &to, "_")
+  r.push_all(&to, "_")
   r.push_number(&to, bits & 7)
 }
 
 // Where an operand leads: by [name], if the code refers to something that has one, or by its place.
 positional fn put_place(r: &Supplies.Supply, to: &Lists.List(u8), place: i64, name: [u8]) {
-  if length(name) > 0 { say(&r, &to, name) } else { put_hex(&r, &to, wrap(u64(place))) }
+  if length(name) > 0 { r.push_all(&to, name) } else { Listing.put_hex(&r, &to, wrap(u64(place))) }
 }
 
 // Whether some register of the instruction that can be the stack pointer is.
@@ -182,15 +172,15 @@ positional fn is_left_out(o: One, token: [u8]) -> bool {
 
 // Memory: the operand [token] from its `[` on.
 positional fn put_memory(r: &Supplies.Supply, to: &Lists.List(u8), o: One, token: [u8]) {
-  say(&r, &to, "[")
+  r.push_all(&to, "[")
   put_general(&r, &to, o.get(token[1] else ' '), true, true)
   let by = counted(token)
   let third = token[2] else ' '
   let fourth = token[3] else ' '
   if third == ']' {
-    say(&r, &to, "]")
+    r.push_all(&to, "]")
     if fourth == '+' {
-      say(&r, &to, ", #")
+      r.push_all(&to, ", #")
       let past: i64 = wrap(Arm64Instructions.signed_field(o.row, o.word, 'i') * by)
       r.push_number(&to, past)
     }
@@ -201,26 +191,26 @@ positional fn put_memory(r: &Supplies.Supply, to: &Lists.List(u8), o: One, token
         else wrap(Arm64Instructions.signed_field(o.row, o.word, 'i') * by)
     let writes_back = Texts.ends_with(text = token, end = "!")
     if number != 0 or writes_back {
-      say(&r, &to, ", #")
+      r.push_all(&to, ", #")
       r.push_number(&to, number)
     }
-    say(&r, &to, if writes_back then "]!" else "]")
+    r.push_all(&to, if writes_back then "]!" else "]")
     return
   }
   // A register, extended and shifted.
   let extension = o.get('o')
-  say(&r, &to, ", ")
+  r.push_all(&to, ", ")
   put_general(&r, &to, o.get(fourth), extension & 1 == 1, false)
   let shifted = o.get('s') == 1
   if extension != Arm64Instructions.uxtx or shifted {
-    say(&r, &to, ", ")
-    say(&r, &to, if extension == Arm64Instructions.uxtx then "lsl" else Texts.nth_part(extensions, ' ', extension))
+    r.push_all(&to, ", ")
+    r.push_all(&to, if extension == Arm64Instructions.uxtx then "lsl" else Texts.nth_part(extensions, ' ', extension))
     if shifted {
-      say(&r, &to, " #")
+      r.push_all(&to, " #")
       r.push_number(&to, by)
     }
   }
-  say(&r, &to, "]")
+  r.push_all(&to, "]")
 }
 
 /// The number in a data operand, leaving out labels, registers and addresses.
@@ -252,7 +242,7 @@ positional fn put_operand(r: &Supplies.Supply, to: &Lists.List(u8), o: One, toke
   if kind == '[' {
     put_memory(&r, &to, o, token)
   } else if kind == '=' {
-    say(&r, &to, token[min(1, length(token))..])
+    r.push_all(&to, token[min(1, length(token))..])
   } else if kind == 'R' or kind == 'P' {
     put_general(&r, &to, value, wide, kind == 'P')
   } else if kind == 'X' or kind == 'W' {
@@ -270,65 +260,65 @@ positional fn put_operand(r: &Supplies.Supply, to: &Lists.List(u8), o: One, toke
     r.push(&to, lanes[o.get('z') & 3])
     r.push_number(&to, value)
   } else if kind == 'V' {
-    say(&r, &to, "v")
+    r.push_all(&to, "v")
     r.push_number(&to, value)
-    say(&r, &to, ".")
+    r.push_all(&to, ".")
     put_lanes(&r, &to, o, more[min(1, length(more))..])
   } else if kind == 'G' or kind == 'g' {
     put_lane(&r, &to, o, value, kind == 'g')
   } else if kind == 'T' {
-    say(&r, &to, "{")
+    r.push_all(&to, "{")
     for k in 0..counted(token) {
-      if k > 0 { say(&r, &to, ", ") }
-      say(&r, &to, "v")
+      if k > 0 { r.push_all(&to, ", ") }
+      r.push_all(&to, "v")
       let register: u32 = (value + k) & 31
       r.push_number(&to, register)
-      say(&r, &to, ".16b")
+      r.push_all(&to, ".16b")
     }
-    say(&r, &to, "}")
+    r.push_all(&to, "}")
   } else if kind == 'U' {
-    say(&r, &to, "#")
-    put_hex(&r, &to, u64(value) * counted(token))
+    r.push_all(&to, "#")
+    Listing.put_hex(&r, &to, u64(value) * counted(token))
   } else if kind == '#' {
-    say(&r, &to, "#")
+    r.push_all(&to, "#")
     let number: u64 = u64(value) * counted(token)
     r.push_number(&to, number)
   } else if kind == 'K' {
-    say(&r, &to, "#")
-    put_hex(&r, &to, Arm64Instructions.run_of(value, wide) else 0)
+    r.push_all(&to, "#")
+    Listing.put_hex(&r, &to, Arm64Instructions.run_of(value, wide) else 0)
   } else if kind == '@' {
-    say(&r, &to, "#")
-    put_hex(&r, &to, u64((value << 5) | o.get('i')))
+    r.push_all(&to, "#")
+    Listing.put_hex(&r, &to, u64((value << 5) | o.get('i')))
   } else if kind == '<' {
-    say(&r, &to, "#")
+    r.push_all(&to, "#")
     let count: u32 = clamp(i64(counted(token)) - 1 - value, 0, 63)
     r.push_number(&to, count)
   } else if kind == '{' or kind == '}' {
     let bits: u32 = 8u32 << shifted_size(value)
-    say(&r, &to, "#")
+    r.push_all(&to, "#")
     r.push_number(&to, if kind == '{' then sat(value - bits) else sat(2 * bits - value))
   } else if kind == '^' {
-    say(&r, &to, "#")
+    r.push_all(&to, "#")
     r.push_number(&to, (o.get('f') << 5) | value)
   } else if kind == 'L' {
-    say(&r, &to, "lsl #12")
+    r.push_all(&to, "lsl #12")
   } else if kind == 'M' {
-    say(&r, &to, "lsl #")
+    r.push_all(&to, "lsl #")
     let count: u64 = Arm64Instructions.move_part_bits * u64(value)
     r.push_number(&to, count)
   } else if kind == 'Y' {
-    say(&r, &to, Texts.nth_part(shifts, ' ', value))
-    say(&r, &to, " #")
+    r.push_all(&to, Texts.nth_part(shifts, ' ', value))
+    r.push_all(&to, " #")
     r.push_number(&to, o.get('s'))
   } else if kind == 'O' {
     let count = o.get('s')
-    say(&r, &to, if is_plain(o) then "lsl" else Texts.nth_part(extensions, ' ', value))
+    r.push_all(&to, if is_plain(o) then "lsl" else Texts.nth_part(extensions, ' ', value))
     if count != 0 {
-      say(&r, &to, " #")
+      r.push_all(&to, " #")
       r.push_number(&to, count)
     }
   } else if kind == 'C' or kind == 'N' {
-    say(&r, &to, Texts.nth_part(conditions, ' ', if kind == 'N' then value ^ 1 else value))
+    r.push_all(&to, Texts.nth_part(conditions, ' ', if kind == 'N' then value ^ 1 else value))
   } else if kind == 'J' {
     put_place(
       &r,
@@ -351,7 +341,7 @@ positional fn put_operand(r: &Supplies.Supply, to: &Lists.List(u8), o: One, toke
 fn write(r: &Supplies.Supply, to: &Lists.List(u8), row: u16, word: u32, at: i64, name: [u8]) {
   let o = One(row = row, word = word, at = at)
   let called = Arm64Instructions.name_of(row)
-  say(&r, &to, called)
+  r.push_all(&to, called)
   // A condition that is part of the name stands at it, and what follows is the first operand.
   let glued = Texts.ends_with(text = called, end = ".")
   var between = if glued then "" else " "
@@ -359,7 +349,7 @@ fn write(r: &Supplies.Supply, to: &Lists.List(u8), row: u16, word: u32, at: i64,
   for k in 0..6 {
     let token = Texts.nth_part(all, ',', k)
     if length(token) == 0 or is_left_out(o, token) { continue }
-    say(&r, &to, between)
+    r.push_all(&to, between)
     between = if glued and k == 0 then " " else ", "
     put_operand(&r, &to, o, token, name)
   }
@@ -372,8 +362,8 @@ export fn write_word(r: &Supplies.Supply, to: &Lists.List(u8), word: u32, at: i6
     write(r = &r, to = &to, row = row, word = word, at = at, name = name)
     return
   }
-  say(&r, &to, ".inst ")
-  put_hex(&r, &to, word)
+  r.push_all(&to, ".inst ")
+  Listing.put_hex(&r, &to, word)
 }
 
 positional fn prints(word: u32, text: [u8]) -> bool {

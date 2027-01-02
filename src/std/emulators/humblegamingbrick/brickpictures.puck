@@ -6,6 +6,7 @@
 /// On the older machines a write to a register takes a tick in which both values are on its lines, and every reader
 /// makes something else of that. [announce] says how far ahead of its own time such a write counts.
 module BrickPictures
+import Bits
 import BrickCartridges
 import BrickColors
 import BrickGarbles
@@ -742,8 +743,8 @@ positional fn fetch_back(p: &Picture, memory: BrickMemories.Memory) {
       return
     }
     let turns = p.kind & flips_x != 0
-    p.queue_low = if turns then reversed(p.low) else p.low
-    p.queue_high = if turns then reversed(p.high) else p.high
+    p.queue_low = if turns then Bits.reverse(x = p.low) else p.low
+    p.queue_high = if turns then Bits.reverse(x = p.high) else p.high
     p.queue_kind = p.kind
     p.queued = 8
     wrap(p.tile_x += 1)
@@ -773,12 +774,6 @@ positional fn fetch_back(p: &Picture, memory: BrickMemories.Memory) {
       p.fetch = .push
     }
   }
-}
-
-positional fn reversed(bits: u8) -> u8 {
-  let fours = (bits >> 4) | (bits << 4)
-  let twos = ((fours >> 2) & 0x33) | ((fours & 0x33) << 2)
-  return ((twos >> 1) & 0x55) | ((twos & 0x55) << 1)
 }
 
 // Finds the place of the next tile in its map. The column follows from the point that comes next, so that a write to

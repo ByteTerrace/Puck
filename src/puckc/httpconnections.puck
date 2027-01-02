@@ -2,6 +2,7 @@
 /// `Content-Length` (`spec/channel.md` §1). The server of a channel and that of a page respond over it. Every call
 /// waits for as long as it takes, but no other end that has been silent for [idle_timeout] keeps a thread.
 module HttpConnections
+import Addresses
 import Durations
 import HttpMessages
 import Lists
@@ -57,11 +58,10 @@ export positional fn connect(c: &Connection, ipv4: u32, port: u32 in 0..=65535) 
   return false
 }
 
-// Writes a `sockaddr_in` to the 16 bytes at [to].
-positional unsafe fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
-  store(u16, to, 2)      // AF_INET
-  store(u16, to + 2, bswap(u16(port)))
-  store(u32, to + 4, bswap(ipv4))
+/// Writes a `sockaddr_in` for [ipv4] and [port] to the 16 bytes at [to], as the system takes an address.
+export positional unsafe fn write_place(to: ptr, ipv4: u32, port: u32 in 0..=65535) {
+  Addresses.write_socket_address(to, ipv4, u16(port))
+  store(u64, to + 8, 0)
 }
 
 /// A socket that listens, and the port that it got.
@@ -74,6 +74,28 @@ export positional fn listen(ipv4: u32, port: u32 in 0..=65535) -> Listener? {
   let socket = unsafe { Os.listen(at = at) }
   if socket == 0 { return none }
   return unsafe { Listener(socket = socket, port = bswap(load(u16, at + 2))) }
+}
+
+/// Whether [path], as a request names a file, leads into no other folder than the one it is looked up in: it begins
+/// with `/`, has no `..`, and no byte but small letters, digits, `/`, `.`, `-` and `_`, and with [capitals] capitals
+/// too.
+export positional fn is_plain_path(path: [u8], capitals: bool) -> bool {
+  return (path[0] else 0) == '/' and not Texts.contains(text = path, part = "..") and all(for c in path {
+        Texts.is_small(c = c)
+            or (capitals and Texts.is_capital(c = c))
+            or Texts.is_digit(c = c)
+            or c == '/'
+            or c == '.'
+            or c == '-'
+            or c == '_'
+      })
+}
+
+example {
+  is_plain_path("/play/pinball", false) and is_plain_path("/puck/manifest", true)
+  is_plain_path("/EFI/BOOT/BOOTx64.EFI", true) and not is_plain_path("/EFI/BOOT/BOOTx64.EFI", false)
+  not is_plain_path("/../seed", true) and not is_plain_path("page.js", false) and not is_plain_path("/a\\b", true)
+  not is_plain_path("/%2e%2e/x", true) and not is_plain_path("", true)
 }
 
 /// Has each who comes to the [socket] of a [Listener] served by the function [converse], a `fn(socket: ptr) -> u32`, on

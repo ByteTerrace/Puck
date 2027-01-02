@@ -7,6 +7,7 @@
 /// the code looks one tick ahead.
 module BrickSounds
 import BrickModels
+import Views
 
 /// What tells one chip from another here.
 export struct Traits {
@@ -632,7 +633,7 @@ positional fn turn(s: &Sound, is_on: bool, counter: u16, is_double: bool) {
       s.skips = 2
     }
   } else if s.is_on and not is_on {
-    for i in 0..registers { s.registers[i] = 0 }
+    Views.clear(of = &s.registers)
     reset(&s)
     s.is_on = false
   }

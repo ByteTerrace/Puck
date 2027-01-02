@@ -2,9 +2,13 @@
 /// timing via kernel DRM. The gamepads are in [LinuxGamepads]. Libraries are loaded dynamically by name; missing
 /// libraries prevent window creation without stopping execution.
 module Linux implements Os
+import BitSets
+import Bits
+import Bytes
 import Controls
 import Devices
 import GamepadSources
+import HostTables
 import LinuxGamepads
 import LinuxSounds
 import Refusals
@@ -314,7 +318,7 @@ struct Block {
   width: u32
   height: u32
   close: Close
-  keys: [u64; 4]         // held keys by their places
+  keys: BitSets.Set(256)  // held keys by their places
   released: u32          // The key that went up last and may only repeat: X tells of that by both at one time.
   released_at: u32
   buttons: u32           // held pointer buttons, bit `n` for button `n`
@@ -541,7 +545,11 @@ fn describe_window(host: Host, w: &Block, title: [u8]) {
   // app-steam-appN), and matches it against GAMESCOPECTRL_BASELAYER_APPID.
   let text = unsafe { libc_getenv(at = libc(host, "getenv"), name = "SteamGameId") }
   if unsafe { text == null } { return }
-  let game = unsafe { Texts.parse_u64(text = text_at(p = text)) } else { return }
+  let game = unsafe {
+    Texts.parse_u64(text = view_from_pointer([u8], text, Bytes.c_string_length(text = text, limit = name_most)))
+  } else {
+    return
+  }
   set_number(host, &w, "STEAM_GAME", .cardinal, app_of(game = game))
 }
 
@@ -655,7 +663,7 @@ export unsafe fn pump(host: Host, window: &[u8; 65536], ring: ptr, requests: ptr
   for turn in 0..lines_most {
     if length(lines.rest) == 0 { break }
     let line = lines.read_part('\n')
-    host.log(text = address(line), length = length(line))
+    HostTables.say(host, line)
   }
   gamepads.said_count = 0
   return Devices.Ring(ring).written.value != before
@@ -720,10 +728,8 @@ positional fn end_repeat(w: &Block, detail: u32, time: u32) {
 // X counts the keys from 8 on, and otherwise as the kernel does.
 positional fn key(w: &Block, place: u32, down: bool) {
   if place == 0 or place >= 256 { return }
-  let word = place >> 6
-  let bit = 1u64 << (place & 63)
-  if down == (w.keys[word] & bit != 0) { return }
-  w.keys[word] = w.keys[word] ^ bit
+  let changed = if down then w.keys.add(place) else w.keys.remove(place)
+  if not changed { return }
   let _ = w.put(kind = .key, code = place, device = 0, value = if down then 1 else 0)
 }
 
@@ -748,8 +754,8 @@ positional fn button(w: &Block, detail: u32, down: bool) {
 
 positional fn moved(w: &Block, to: &Pressed) {
   if not w.held {
-    let place = (u32(i32(to.y) & 0xFFFF) << 16) | u32(i32(to.x) & 0xFFFF)
-    let _ = w.put(kind = .pointer, code = u16(Devices.Pointer.place), device = 0, value = wrap(i32(place)))
+    let place = Controls.pair(to.x, to.y)
+    let _ = w.put(kind = .pointer, code = u16(Devices.Pointer.place), device = 0, value = place)
     return
   }
   let is_middle = to.x == i32((w.width / 2) & (middle_end - 1)) and to.y == i32((w.height / 2) & (middle_end - 1))
@@ -763,9 +769,7 @@ positional fn moved(w: &Block, to: &Pressed) {
     return
   }
   if x == 0 and y == 0 { return }
-  let both = (u32(clamp(y, least(i16), greatest(i16)) & greatest(u16)) << 16)
-      | u32(clamp(x, least(i16), greatest(i16)) & greatest(u16))
-  let _ = w.put(kind = .pointer, code = u16(Devices.Pointer.motion), device = 0, value = wrap(i32(both)))
+  let _ = w.put(kind = .pointer, code = u16(Devices.Pointer.motion), device = 0, value = Controls.pair(x, y))
 }
 
 // Gives the world the mouse for itself, or takes it back: the pointer shows nothing, stays in the window, and goes back
@@ -907,7 +911,7 @@ fn tell_close(host: Host, w: &Block) {
   let text: [u8] = if w.close == .lost
       then "the X server's connection is gone, and the window with it; the node ends as if the window was closed"
       else "another client destroyed the window; the node ends as if it was closed"
-  unsafe { host.log(text = address(text), length = length(text)) }
+  HostTables.say(host, text)
   w.close = .told
 }
 
@@ -1066,7 +1070,7 @@ positional fn type(w: &Block, code: u32) {
   let scalar = unsafe { xkb_keysym_to_utf32(at = w.fn_scalar, sym = sym) }
   if scalar < ' ' or scalar == del or scalar >= Utf8.scalar_end { return }
   // With Ctrl a key writes nothing.
-  if w.keys[0] & (1 << key_leftctrl) != 0 or w.keys[1] & (1 << (key_rightctrl - 64)) != 0 { return }
+  if w.keys.contains(key_leftctrl) or w.keys.contains(key_rightctrl) { return }
   let one = Utf8.encode(scalar = scalar)
   let _ = w.put(kind = .text, code = one.length, device = 0, value = wrap(i32(one.bytes)))
 }
@@ -1395,21 +1399,9 @@ fn connector(w: &Block, card: u32, called: [u8]) -> u32 {
   let _ = unsafe { libc_read(at = w.fn_read, fd = fd, buf = address(said), count = 16) }
   unsafe { libc_close(at = w.fn_close, fd = fd) }
   let r = stack(Texts.Cursor(rest = said))
-  let id = decimal(r = &r, end = '\n') else { return 0 }
+  let digits = r.read_until('\n') else { return 0 }
+  let id = Texts.parse_u64(text = digits) else { return 0 }
   return wrap(u32(id))
-}
-
-// Returns a slice over the NUL-terminated string at [p], capped at [name_most] bytes.
-unsafe fn text_at(p: ptr) -> [u8] {
-  var count: u64 = 0
-  while count < name_most and load(u8, p + count) != '\0' bound name_most + 1 { count += 1 }
-  return view_from_pointer([u8], p, min(count, name_most))
-}
-
-// Reads the number that stands before the next [end] in [r].
-fn decimal(r: &Texts.Cursor, end: u8) -> u64? {
-  let digits = r.read_until(end) else { return none }
-  return Texts.parse_u64(text = digits)
 }
 
 // ---- Sound

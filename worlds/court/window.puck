@@ -6,10 +6,13 @@ module CourtWindow
 import Bounces
 import Lattices
 import DotLetters
+import Cameras
+import Vectors
 
 input court: Court
 
-const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
+/// The corners of the two triangles of a square from -1 to 1, for the passes that lie over the court.
+export const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
 // How many shards a brick breaks into, and how long they fly.
 const shards: u32 = 6
 const flight: float32 = 40
@@ -25,14 +28,6 @@ const messages: [[u8; 12]] = [
   "  PRACTICE  ",
 ]
 
-// Where a point of the court lies on the screen. The court is 32 x 18, and stays so in a window of another shape.
-fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
-  return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1)
-}
-
-// A number from 0 to 1 for a whole one.
-fn chance(n: i32) -> float32 { return float32(Lattices.hash2(seed = 5, x = n, y = 0) % 4096) / 4095 }
-
 // The colour of a row of glass.
 fn glass(row: u32) -> float32x3 {
   let t = float32(row) / 8
@@ -43,7 +38,7 @@ fn glass(row: u32) -> float32x3 {
 pass night: graphics(screen, clear = (0.004, 0.005, 0.015, 1)) {
   vertex(i: vertex_index) -> (position, p: float32x2) {
     let p = square[i] * (16.0, 9.0)
-    (on_screen(p = p, size = screen_size), p)
+    (Cameras.fitted(p, (32, 18), screen_size), p)
   }
   fragment(p: float32x2) -> color0 {
     // Rings around the middle of the paddle's circle, which run outwards, and inwards as time goes back.
@@ -53,7 +48,7 @@ pass night: graphics(screen, clear = (0.004, 0.005, 0.015, 1)) {
     let r = sqrt(rr)
     let phase = r * 0.4 - float32(clock) * 0.004
     let ridge = abs(fract(phase) * 2 - 1)
-    let wave = ridge * ridge * (3 - 2 * ridge)
+    let wave = Vectors.eased(ridge)
     let ink: float32x3 = if latest(court.is_back) then (0.12, 0.035, 0.05) else (0.02, 0.045, 0.12)
     var c = ink * (0.25 + 0.5 * wave / (1 + 0.09 * r + 0.008 * rr)) * (1.2 - 0.05 * abs(p.x))
     // A second of rewind in each of three strips.
@@ -80,7 +75,7 @@ pass count: graphics(screen, blend = add) {
     let offset: float32 = if need >= 100 then 2.4 else if need >= 10 then 1.2 else 0
     let p = (offset - float32(n) * 2.4, 3.2) + square[i] * (1.0, 1.2)
     let ink: float32x3 = if latest(court.is_back) then (0.09, 0.035, 0.03) else (0.02, 0.05, 0.1)
-    (on_screen(p = p, size = screen_size), square[i] * 0.5 + (0.5, 0.5), bits, ink)
+    (Cameras.fitted(p, (32, 18), screen_size), square[i] * 0.5 + (0.5, 0.5), bits, ink)
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
     if not DotLetters.is_lit(dots = bits, at = at) { discard }
@@ -112,7 +107,7 @@ pass score: graphics(screen) {
           else 2
       let p = ((float32(j) - 5.5) * 0.72, 5.65) + c * (0.3, 0.36)
       let bits = DotLetters.dots(code = shown(messages[word][j]))
-      return (on_screen(p = p, size = screen_size), at, bits, if held and won then mint else amber)
+      return (Cameras.fitted(p, (32, 18), screen_size), at, bits, if held and won then mint else amber)
     }
     let group = u32(n) / 10
     let x = u32(n) % 10
@@ -131,7 +126,7 @@ pass score: graphics(screen) {
         else if group == 3 then mint
         else (0.71, 0.85, 1)
     let p = (-14.96 + float32(group) * 8.5 + float32(x) * 0.48, -8.5) + c * (0.2, 0.24)
-    (on_screen(p = p, size = screen_size), at, bits, ink)
+    (Cameras.fitted(p, (32, 18), screen_size), at, bits, ink)
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
     if not DotLetters.is_lit(dots = bits, at = at) { discard }
@@ -148,7 +143,7 @@ pass panes: graphics(screen) {
     let middle = (float32(u32(n) % Court.columns) * 1.9 - 14.25, float32(u32(n) / Court.columns) * 0.9 - 7.6)
     if gone != 0 { return ((2, 2, 0, 1), (0, 0), (0, 0, 0), 0) }
     let p = square[i] * half
-    (on_screen(p = middle + p, size = screen_size), p, glass(row = n / Court.columns), if met != 0 then 1 else 0)
+    (Cameras.fitted(middle + p, (32, 18), screen_size), p, glass(row = n / Court.columns), if met != 0 then 1 else 0)
   }
   fragment(p: float32x2, ink: float32x3, heat: float32) -> color0 {
     // The corners are as round as a ball feels them.
@@ -174,13 +169,13 @@ pass splinters: graphics(screen, blend = add) {
     let s = u32(n) % shards
     let middle = (float32(k % Court.columns) * 1.9 - 14.25, float32(k / Court.columns) * 0.9 - 7.6)
     let from = (float32(s % 3) * 0.58 - 0.58, float32(s / 3) * 0.37 - 0.185)
-    let way = from * 0.07 + ((chance(n = n) - 0.5) * 0.07, chance(n = n + 5000) * -0.05)
-    let turn = age * (chance(n = n + 9000) - 0.5) * 0.06
+    let way = from * 0.07 + ((Lattices.chance(5, n) - 0.5) * 0.07, Lattices.chance(5, n + 5000) * -0.05)
+    let turn = age * (Lattices.chance(5, n + 9000) - 0.5) * 0.06
     let c = cos_turns(turn)
     let t = sin_turns(turn)
     let half = square[i] * (0.27, 0.17) * (1 - age / flight)
     let p = middle + from + way * age + (0, 0.0032) * age * age + (half.x * c - half.y * t, half.x * t + half.y * c)
-    (on_screen(p = p, size = screen_size), glass(row = k / Court.columns) * (0.9 - 0.8 * age / flight))
+    (Cameras.fitted(p, (32, 18), screen_size), glass(row = k / Court.columns) * (0.9 - 0.8 * age / flight))
   }
   fragment(ink: float32x3) -> color0 { (ink, 1) }
   draw 6, instances = Court.bricks * shards
@@ -189,7 +184,7 @@ pass splinters: graphics(screen, blend = add) {
 pass paddle: graphics(screen) {
   vertex(i: vertex_index) -> (position, p: float32x2) {
     let p = square[i] * 3.3
-    (on_screen(p = p + (float32(shown(court.paddle)), float32(Bounces.paddle_y)), size = screen_size), p)
+    (Cameras.fitted(p + (float32(shown(court.paddle)), float32(Bounces.paddle_y)), (32, 18), screen_size), p)
   }
   fragment(p: float32x2) -> color0 {
     let r = sqrt(sum(p * p))
@@ -214,10 +209,10 @@ pass sparks: graphics(screen, blend = add) {
     // Along the tail x goes from -long - 0.4 to 0.4.
     let along = if corner.x > 0 then 0.4 else -long - 0.4
     let p: float32x2 = (along, corner.y * 0.4)
-    let turned = ahead * p.x + (-ahead.y, ahead.x) * p.y
+    let turned = ahead * p.x + Vectors.quarter_turn(v = ahead) * p.y
     let hot = clamp(fast * 3, 0, 1)
     let ink = (0.25, 0.65, 1.0) * (1 - hot) + (1, 0.62, 0.25) * hot
-    (on_screen(p = shown(court.at[n]) + turned, size = screen_size), p, long, ink)
+    (Cameras.fitted(shown(court.at[n]) + turned, (32, 18), screen_size), p, long, ink)
   }
   fragment(p: float32x2, long: float32, ink: float32x3) -> color0 {
     let r = sqrt(sum(p * p))

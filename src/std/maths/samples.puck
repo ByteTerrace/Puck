@@ -4,6 +4,7 @@
 module Samples
 import Integers
 import SplitMix64
+import Views
 
 /// Number of bootstrap resamples used by [interval].
 export const draws: u32 = 1000
@@ -44,9 +45,9 @@ export fn interval(sorted: [i64], seed: u64, work: &[u32]) -> Interval {
   if n < fewest { return whole }
   let counts = &work[0..n] else { return whole }
   let found = &work[n..(2 * n)] else { return whole }
-  for i in 0..n { found[i] = 0 }
+  Views.fill(to = found, value = 0)
   for round in 0..draws {
-    for i in 0..n { counts[i] = 0 }
+    Views.fill(to = counts, value = 0)
     for j in 0..n {
       let at = SplitMix64.at(seed = wrap(seed + round), index = j) % n
       counts[at] = sat(counts[at] + 1) else { continue }
@@ -325,7 +326,7 @@ export fn mean_reach(of: [i64]) -> u64? {
   let above: u256 = wrap(factor * factor * spread)
   let pairs: u256 = wrap(u256(n) * n * (n - 1))
   let below: u256 = max(wrap(pairs * billion * billion), 1)
-  let square = above / below + (if above % below == 0 then 0 else 1)
+  let square = Integers.ceil_divide(a = above, b = below)
   if square > wrap(u256(greatest(u64)) * greatest(u64)) { return greatest(u64) }
   let small: u128 = wrap(u128(square))
   let root: u128 = isqrt(small)
@@ -391,7 +392,7 @@ property(seed: u64, n: u32 in 2..=8, from: i64 in -1000000..=1000000) {
 
 workload(n: u32 in 2..=32, seed: u64) {
   let a = stack([i64; 32])
-  for k in 0..32u32 { a[k] = i64(SplitMix64.at(seed = seed, index = k) % 1000) }
+  SplitMix64.fill(to = a, seed = seed, of = (draw) { i64(draw % 1000) })
   mean_reach(of = a[0..n])
 }
 

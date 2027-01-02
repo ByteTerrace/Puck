@@ -175,8 +175,8 @@ positional fn validation(line: [u8], code: u8) -> u8? {
   if line == "PASSED" and code == 1 { return 0 }
   if line == "INTERNAL ERROR" and code == 0 { return 1 }
   for prefix in stack(["FAILED #", "FAILED: #"]) {
-    if not Texts.starts_with(text = line, front = prefix) { continue }
-    let number = Texts.parse_digits(text = line[length(prefix)..] else "") else { return none }
+    let rest = Texts.without_start(text = line, front = prefix) else { continue }
+    let number = Texts.parse_digits(text = rest) else { return none }
     if number == code and code > 1 { return code }
   }
   return none
@@ -200,8 +200,8 @@ positional fn named(screen: [u8], title: [u8]) -> u8? {
     // On a failure both print_filename and exit print a newline.
     let line = if next == "" and y < 28 then row(screen, y + 2) else next
     if line == "Failed" { return 1 }
-    if Texts.starts_with(text = line, front = "Error ") {
-      let n = Texts.parse_digits(text = line[6..] else "") else { return none }
+    if let digits = Texts.without_start(text = line, front = "Error ") {
+      let n = Texts.parse_digits(text = digits) else { return none }
       if n >= 2 and n <= 255 { return u8(n) }
     }
   }
@@ -343,8 +343,7 @@ example {
 // The two counters have no published pass threshold. Keep their measurements out of the verdict count.
 export positional fn measurement(screen: [u8], label: [u8]) -> u32? {
   let line = row(screen, 27)
-  if not Texts.starts_with(text = line, front = label) { return none }
-  let rest = line[length(label)..] else { return none }
+  let rest = Texts.without_start(text = line, front = label) else { return none }
   let end = Texts.find(text = rest, part = "/1000") else { return none }
   let suffix = rest[end..] else { return none }
   if suffix != "/1000" and suffix != "/1000-" and suffix != "/1000X" { return none }

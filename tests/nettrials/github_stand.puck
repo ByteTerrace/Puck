@@ -35,13 +35,6 @@ positional fn refuse(t: &Stands.Talk, code: [u8], why: [u8]) {
   let _ = Stands.answer(&t, 200, kind_json, body)
 }
 
-// Returns the row of [kind] with [code], if there is one.
-positional fn pending(t: &Stands.Talk, kind: [u8], code: [u8]) -> &[Stands.Pending] {
-  let all = Stands.stand_of(&t)[0].pendings.used()
-  let at = first_position(for it in all where it.kind == kind and it.code == code) else { return [] }
-  return &all[at..][0..1] else []
-}
-
 positional fn keep(t: &Stands.Talk, kind: [u8], front: [u8]) -> [u8] {
   let j = &Stands.job_of(&t)[0]
   let s = &Stands.stand_of(&t)[0]
@@ -65,9 +58,6 @@ positional fn keep(t: &Stands.Talk, kind: [u8], front: [u8]) -> [u8] {
   return code
 }
 
-// The text that a trial set for [name].
-positional fn told(t: &Stands.Talk, name: [u8]) -> [u8] { return Stands.text_of(&Stands.stand_of(&t)[0], name) }
-
 positional fn begin_device(t: &Stands.Talk) {
   Stands.tally(&t, "github codes")
   if Stands.field(&t, "client_id") != client {
@@ -75,7 +65,7 @@ positional fn begin_device(t: &Stands.Talk) {
     return
   }
   let j = &Stands.job_of(&t)[0]
-  let other = told(&t, "github address")
+  let other = Stands.told(&t, "github address")
   let place = if other != "" then other
       else j.room.joined([Stands.origin_of(&Stands.stand_of(&t)[0], .github), "/login/device"])
   let code = keep(&t, "github device", "made-up-device-")
@@ -97,16 +87,16 @@ positional fn token(t: &Stands.Talk) {
     refuse(&t, "incorrect_client_credentials", "The client_id is not that of an App.")
     return
   }
-  let user = told(&t, "github user")
+  let user = Stands.told(&t, "github user")
   if kind == "refresh_token" {
-    let own = &pending(&t, "github refresh", Stands.field(&t, "refresh_token"))
+    let own = &Stands.pending(&t, "github refresh", Stands.field(&t, "refresh_token"))
     if length(own) == 0 or own[0].is_used or user == "gone" {
       refuse(&t, "bad_refresh_token", "The refresh token passed is incorrect or expired.")
       return
     }
     own[0].is_used = true
   } else if kind == device_grant {
-    let own = &pending(&t, "github device", Stands.field(&t, "device_code"))
+    let own = &Stands.pending(&t, "github device", Stands.field(&t, "device_code"))
     if length(own) == 0 or own[0].is_used {
       refuse(&t, "incorrect_device_code", "The device_code provided is not valid.")
       return
@@ -154,9 +144,9 @@ positional fn is_let_in(t: &Stands.Talk, is_git: bool) -> bool {
   } else if not is_git and said.consume_prefix("Bearer ") {
     own = said.rest
   }
-  let known = &pending(&t, "github token", own)
+  let known = &Stands.pending(&t, "github token", own)
   // A trial has the next token that comes be taken back.
-  if length(known) != 0 and told(&t, "github revokes") == "yes" {
+  if length(known) != 0 and Stands.told(&t, "github revokes") == "yes" {
     known[0].is_used = true
     if let row = &Stands.count_of(&Stands.stand_of(&t)[0], "github revokes")[0] { row.text = "" }
   }

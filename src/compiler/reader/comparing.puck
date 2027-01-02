@@ -7,7 +7,6 @@ import Draft
 import Edges
 import Exacts
 import Ids
-import Lists
 import Naming
 import Operators
 import Relied
@@ -17,8 +16,6 @@ import Typing
 import Writing
 
 const nowhere: u32 = Writing.nowhere
-
-positional fn truth(c: &Writing.Writer, at: u32) -> Writing.Found { return Operators.value(&c, at, c.s.plain(.bool)) }
 
 /// Whether the comparison [op] of [a] and [b] holds, which stand at [x] and [y] in [node]. A test keeps the last one
 /// with both sides ([Writing.Test.pair]), so that it can say what they were.
@@ -163,14 +160,14 @@ positional fn held_against(
     if not Naming.relies_on(&c.s, Relied.views, node) { return c.broken() }
     let count = d.number(c.s.plain(.u64), 1)
     let made = d.work(Core.Step(op = .is_same, type = c.s.plain(.bool), number = a.type), stack([one, other, count]))
-    return truth(&c, if op == .equal then made else opposite(&c, made))
+    return Operators.truth(&c, if op == .equal then made else opposite(&c, made))
   }
   // Two that are known are compared here.
   if let one = d.constant(a.value) {
-    if let other = d.constant(b.value) { return truth(&c, bool_of(&c, (one == other) == (op == .equal))) }
+    if let other = d.constant(b.value) { return Operators.truth(&c, bool_of(&c, (one == other) == (op == .equal))) }
   }
   let step = Core.Step(op = op, type = c.s.plain(.bool), number = a.type)
-  return truth(&c, d.pure(step, stack([a.value, b.value])))
+  return Operators.truth(&c, d.pure(step, stack([a.value, b.value])))
 }
 
 // Compares two structs one member after the other, since a view in them is as another one if both show the same.
@@ -200,7 +197,7 @@ positional fn by_members(
     all = if k == 0 then one.value
         else d.pure(Core.Step(op = .bits_and, type = c.s.plain(.bool)), stack([all, one.value]))
   }
-  return truth(&c, if op == .equal then all else opposite(&c, all))
+  return Operators.truth(&c, if op == .equal then all else opposite(&c, all))
 }
 
 // The member [nth] of the struct [found], which has the type [type].
@@ -290,7 +287,7 @@ positional fn numbers(
       )
       return c.broken()
     }
-    return truth(&c, bool_of(&c, holds))
+    return Operators.truth(&c, bool_of(&c, holds))
   }
   let one = Operators.lanes_of(&c, a.type)
   let other = Operators.lanes_of(&c, b.type)
@@ -368,18 +365,20 @@ positional fn numbers(
   if let x_is = d.constant(left) {
     if let y_is = d.constant(right) {
       if not is_float and lanes == 1 {
-        return truth(&c, bool_of(&c, Bounds.holds(op.machine(), x_is, y_is)))
+        return Operators.truth(&c, bool_of(&c, Bounds.holds(op.machine(), x_is, y_is)))
       }
     }
   }
-  if lanes == 1 { return truth(&c, d.pure(Core.Step(op = op, type = c.s.plain(.bool)), stack([left, right]))) }
+  if lanes == 1 {
+    return Operators.truth(&c, d.pure(Core.Step(op = op, type = c.s.plain(.bool)), stack([left, right])))
+  }
   // Each lane by itself, and for a value of its own whether all are the same.
   let bools = c.s.typed(Types.Type(form = .plain, kind = .bool, lanes = wrap(u16(lanes))))
   let inner: Core.Op = if op == .unequal then .equal else op
   let each = d.pure(Core.Step(op = if is_each then op else inner, type = bools), stack([left, right]))
   if is_each { return Operators.value(&c, each, bools) }
   let made = d.pure(Core.Step(op = .every, type = c.s.plain(.bool)), stack([each]))
-  return truth(&c, if op == .unequal then opposite(&c, made) else made)
+  return Operators.truth(&c, if op == .unequal then opposite(&c, made) else made)
 }
 
 // One side of a comparison, beside the type [base] and the other side [other]: a constant beside a stored number is the
@@ -476,7 +475,7 @@ positional fn with_none(
     let pattern: u128? = c.s.row(a.type).none
     if pattern != none and pattern == c.s.row(b.type).none and is_stored_alike(&c, of, other) {
       let step = Core.Step(op = op, type = bool_type, number = a.type)
-      return truth(&c, d.pure(step, stack([a.value, b.value])))
+      return Operators.truth(&c, d.pure(step, stack([a.value, b.value])))
     }
   }
   let both = if first == yes then second
@@ -499,7 +498,7 @@ positional fn with_none(
     let neither = d.pure(Core.Step(op = .bits_and, type = bool_type), stack([alike, opposite(&c, first)]))
     made = d.pure(Core.Step(op = .bits_or, type = bool_type), stack([made, neither]))
   }
-  return truth(&c, if op == .equal then made else opposite(&c, made))
+  return Operators.truth(&c, if op == .equal then made else opposite(&c, made))
 }
 
 // Whether values of [a] and [b] are stored as one and the same number: whole numbers or truth values of one kind, or one
@@ -545,17 +544,14 @@ positional fn compared_where(
   d.end()
   let given = d.close(at, stack([bool_type]))
   if same.is != .value { return c.broken() }
-  return truth(&c, d.operands.get(given.at) else nowhere)
+  return Operators.truth(&c, d.operands.get(given.at) else nowhere)
 }
 
 // What [found] holds beside whether there is something. Where nothing is there its numbers are any ([Draft.unheld]), so
 // nothing is made of them that is not masked by whether it is.
 positional fn inside(c: &Writing.Writer, found: Writing.Found, of: u32) -> Writing.Found {
-  let d = &c.draft
   if found.is != .value or c.s.row(found.type).is.form != .maybe { return found }
-  let all = stack(Lists.List(u32))
-  for k in 0..length(d.atoms_of(of)) { d.room.push(&all, d.atom(found.value, (u32(k) + 1))) }
-  return Operators.value(&c, d.make(of, all.used()), of)
+  return Operators.value(&c, c.draft.made_from(found.value, 1, of), of)
 }
 
 // ---- What views show
@@ -615,7 +611,7 @@ positional fn views(
   let says = says_length(&c, a) or says_length(&c, b)
   if let p = d.constant(one.count) {
     if let q = d.constant(two.count) {
-      if p != q and not says { return truth(&c, bool_of(&c, op != .equal)) }
+      if p != q and not says { return Operators.truth(&c, bool_of(&c, op != .equal)) }
       if p != q {
         c.s.book.number = clamp(q.near(), 0, greatest(u32))
         c.s.tell(
@@ -634,13 +630,13 @@ positional fn views(
   let p = d.maker(one.address)
   let q = d.maker(two.address)
   if p.op == .text and q.op == .text {
-    return truth(&c, bool_of(&c, (c.s.text(p.number) == c.s.text(q.number)) == (op == .equal)))
+    return Operators.truth(&c, bool_of(&c, (c.s.text(p.number) == c.s.text(q.number)) == (op == .equal)))
   }
   if not Naming.relies_on(&c.s, Relied.views, node) { return c.broken() }
   let step = Core.Step(op = .is_same, type = bool_type, node = node, number = one.of)
   if one.count == two.count {
     let made = d.work(step, stack([one.address, two.address, one.count]))
-    return truth(&c, if op == .equal then made else opposite(&c, made))
+    return Operators.truth(&c, if op == .equal then made else opposite(&c, made))
   }
   // As many elements first, and only then what they are.
   let alike = d.pure(Core.Step(op = .equal, type = bool_type), stack([one.count, two.count]))
@@ -655,7 +651,7 @@ positional fn views(
   d.end()
   let given = d.close(at, stack([bool_type]))
   let whole = d.operands.get(given.at) else nowhere
-  return truth(&c, if op == .equal then whole else opposite(&c, whole))
+  return Operators.truth(&c, if op == .equal then whole else opposite(&c, whole))
 }
 
 // [type] without the limits of its numbers and without what says that they are secret.

@@ -42,12 +42,6 @@ export struct Facts {
   is_right: bool                    /// Whether nothing is wrong.
 }
 
-// The words of [run] in [words].
-positional fn part(words: [u8], run: Said.Run) -> [u8] {
-  let from = words[run.start..] else ""
-  return from[0..run.length] else from
-}
-
 /// Puts [one] behind the remarks of [f], in memory of that.
 export positional fn put_remark(f: &Facts, by: By, one: Looks.Message) {
   let said = one.said
@@ -57,14 +51,14 @@ export positional fn put_remark(f: &Facts, by: By, one: Looks.Message) {
   made.code = if one.reason == "" then Said.name_of(said.code) else ""
   made.start = said.start
   made.end = said.end
-  made.problem = r.copy(if one.reason == "" then part(one.words, said.problem) else one.reason)
-  made.note = r.copy(part(one.words, said.note))
-  made.help = r.copy(part(one.words, said.help))
+  made.problem = r.copy(if one.reason == "" then Said.text_of(one.words, said.problem) else one.reason)
+  made.note = r.copy(Said.text_of(one.words, said.note))
+  made.help = r.copy(Said.text_of(one.words, said.help))
   made.is_remark = one.is_remark
   let mends = Excerpts.mends(&r, said, one.edits)
   made.trust = Excerpts.trust(mends)
   let edits = stack(Lists.List(Edit))
-  for e in mends { r.push(&edits, Edit(start = e.start, end = e.end, text = r.copy(part(one.words, e.text)))) }
+  for e in mends { r.push(&edits, Edit(start = e.start, end = e.end, text = r.copy(Said.text_of(one.words, e.text)))) }
   made.edits = edits.used()
   r.push(&f.remarks, made)
 }

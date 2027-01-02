@@ -678,7 +678,7 @@ positional fn read_all(names: &Names, to: &List) -> Found {
   let worlds = unsafe { view_from_pointer(&[World], to.pages, count) }
   let ids = unsafe { view_from_pointer(&[[u8; 32]], names.at, count) }
   let order = unsafe { view_from_pointer(&[u32], to.pages + count * size(World), count) }
-  for i in 0..count { order[i] = i }
+  Views.count_up(to = order)
   unsafe {
     Sorts.sort(
       items = order,

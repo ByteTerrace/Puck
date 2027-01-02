@@ -63,6 +63,23 @@ example {
   b.why.kind == .too_large and b.why.path == order.path and b.why.left == .unknown and not b.world.is_begun
 }
 
+// [Children.output] gives how it ended and what it said, and where there is no end what came until then.
+example {
+  let b = stack(Bench)
+  unsafe { begin(&b, stack([u8; 4096]), address(tells)) }
+  let order = Children.Order(path = b.path, output = .pipe)
+  let all = Children.output(order, ["a b"], Children.Within(), &b.room, &b.why)
+  all.end == Children.End(code = 3) and all.text == "a b|"
+  let quiet = Children.output(Children.Order(path = b.path), ["a b"], Children.Within(), &b.room, &b.why)
+  quiet.end == Children.End(code = 3) and quiet.text == ""
+  unsafe { b.world.plays = address(stays) }
+  let late = Children.output(order, [], Children.Within(milliseconds = 5), &b.room, &b.why)
+  late.end == none and late.text == "here" and b.why.kind == .late and not b.world.is_begun
+  b.world.refuses = 13
+  let refused = Children.output(order, [], Children.Within(), &b.room, &b.why)
+  refused.end == none and refused.text == "" and b.why.kind == .no_permission
+}
+
 // A program that never ends is ended, and what it said is there.
 example {
   let b = stack(Bench)

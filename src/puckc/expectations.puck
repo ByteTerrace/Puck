@@ -37,7 +37,7 @@ positional fn code_length(text: [u8]) -> u32 in 0..=5 {
   var letters: u32 = 0
   while letters < 3 bound 3 {
     let c = text[letters] else ' '
-    if c < 'A' or c > 'Z' { break }
+    if not Texts.is_capital(c = c) { break }
     letters += 1
   }
   let end: u32 in 4..=5 = if letters == 3 then 5 else 4
@@ -494,7 +494,7 @@ export positional fn judged(m: &Shell.Shell, asked: Command, code: u32, said: [u
       if is_run { return true }
       let what: [u8] = if found == 0 then ", and no instruction holds it:\n" else ". These hold it:\n"
       put(&m, &to, m.room.joined([front, " ran no instruction that holds ", quoted, what, shown]))
-      if found != 0 and Texts.find(text = said, part = cut_off) != none {
+      if found != 0 and Texts.contains(text = said, part = cut_off) {
         put(&m, &to, m.room.joined([cut_off, ", so one may have run later\n"]))
       }
     }
@@ -540,10 +540,9 @@ example {
 }
 
 export positional fn put_place(m: &Shell.Shell, to: &Lists.List(u8), path: [u8], line: u64) {
-  let w = m.room.decimal(line)
   put(&m, &to, path)
   put(&m, &to, ":")
-  put(&m, &to, w)
+  m.room.push_number(&to, line)
   put(&m, &to, ": ")
 }
 
@@ -601,10 +600,10 @@ export positional fn compare(m: &Shell.Shell, sources: [Spoken], heard: [Heard],
         let end = first_position(for c in own where c == '"') else { break }
         let part = own[0..end]
         rest = Texts.trimmed(own[u64(end) + 1..])
-        let is_there = (Texts.find(text = said.problem, part = part) != none)
-            or (Texts.find(text = said.note, part = part) != none)
-            or (Texts.find(text = said.help, part = part) != none)
-            or (Texts.find(text = said.places, part = part) != none)
+        let is_there = Texts.contains(text = said.problem, part = part)
+            or Texts.contains(text = said.note, part = part)
+            or Texts.contains(text = said.help, part = part)
+            or Texts.contains(text = said.places, part = part)
         if is_there { continue }
         put_place(&m, &to, said.path, said.line)
         put(&m, &to, "diagnostic ")

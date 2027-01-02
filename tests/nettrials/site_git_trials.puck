@@ -19,6 +19,7 @@ import SiteGitLines
 import SystemErrors
 import Texts
 import TrialRuns
+import Views
 
 const repository = "somebody/meadow"
 const ada = "Ada <ada@example.org> 1700000000 +0530"
@@ -30,7 +31,7 @@ export positional fn all(r: &TrialRuns.Run, system: &Pages.System) {
   let heap = stack(Heaps.Heap)
   let _ = heap.open(by = &system)
   for name in stack(["site", "github"]) {
-    let _ = FileSystem.remove_all(at(&r, name), &TrialRuns.side(&r)[0].room, stack(SystemErrors.Failure))
+    let _ = FileSystem.remove_all(TrialRuns.path(&r, name), &TrialRuns.side(&r)[0].room, stack(SystemErrors.Failure))
   }
   first_time(&r, &heap.source)
   both_sides(&r, &heap.source)
@@ -38,12 +39,8 @@ export positional fn all(r: &TrialRuns.Run, system: &Pages.System) {
   branches(&r, &heap.source)
   strangers(&r, &heap.source)
   TrialRuns.hold(&r, "nothing was forced", TrialRuns.count(&r, "github forced") == 0, "")
-  TrialRuns.hold(&r, "no file has the key", not has_key(&r, at(&r, "site")), "")
+  TrialRuns.hold(&r, "no file has the key", not has_key(&r, TrialRuns.path(&r, "site")), "")
   heap.close()
-}
-
-positional fn at(r: &TrialRuns.Run, name: [u8]) -> [u8] {
-  return TrialRuns.side(&r)[0].room.joined([r.folder, "/", name])
 }
 
 // What came of one thing that a browser did: whether it is done, and all that the page heard.
@@ -53,7 +50,7 @@ positional fn does(r: &TrialRuns.Run, browser: [u8], token: [u8], words: [[u8]],
   let j = &TrialRuns.new_job(&r)[0] else { return Came(is_done = false, said = "no job") }
   let w = stack(SiteGit.Work)
   w.is_quiet = true
-  let front = at(&r, TrialRuns.side(&r)[0].room.joined(["site/", browser]))
+  let front = TrialRuns.path(&r, TrialRuns.side(&r)[0].room.joined(["site/", browser]))
   let is_done = w.run(&j, words, front, TrialRuns.origin(&r, .github), token, &from)
   let said = TrialRuns.side(&r)[0].room.copy(w.said.used())
   TrialRuns.end_job(&j)
@@ -76,7 +73,7 @@ positional fn refuses(r: &TrialRuns.Run, what: [u8], came: Came, word: [u8], par
   TrialRuns.hold(&r, what, is_good, came.said)
 }
 
-positional fn has(came: Came, part: [u8]) -> bool { return Texts.find(text = came.said, part = part) != none }
+positional fn has(came: Came, part: [u8]) -> bool { return Texts.contains(text = came.said, part = part) }
 
 // Whether a line tells of [what].
 positional fn has_line(came: Came, what: SiteGitLines.Told) -> bool { return count_lines(came, what) != 0 }
@@ -91,7 +88,7 @@ positional fn count_lines(came: Came, what: SiteGitLines.Told) -> u32 {
 }
 
 positional fn puts(r: &TrialRuns.Run, path: [u8], text: [u8]) {
-  let whole = at(&r, TrialRuns.side(&r)[0].room.joined(["site/", path]))
+  let whole = TrialRuns.path(&r, TrialRuns.side(&r)[0].room.joined(["site/", path]))
   let end = Texts.last_position(whole, '/') else 0
   let why = stack(SystemErrors.Failure)
   let _ = FileSystem.create_folders(whole[0..end], .visible, &why)
@@ -100,7 +97,7 @@ positional fn puts(r: &TrialRuns.Run, path: [u8], text: [u8]) {
 
 positional fn text_of(r: &TrialRuns.Run, path: [u8]) -> [u8] {
   let room = &TrialRuns.side(&r)[0].room
-  return FileSystem.read(at(&r, room.joined(["site/", path])), 1 << 21, &room, stack(SystemErrors.Failure))
+  return FileSystem.read(TrialRuns.path(&r, room.joined(["site/", path])), 1 << 21, &room, stack(SystemErrors.Failure))
       else "nothing"
 }
 
@@ -113,22 +110,16 @@ positional fn is_text(r: &TrialRuns.Run, what: [u8], path: [u8], text: [u8]) {
 positional fn has_key(r: &TrialRuns.Run, top: [u8]) -> bool {
   let room = &TrialRuns.side(&r)[0].room
   let why = stack(SystemErrors.Failure)
-  let folders = stack(Lists.List([u8]))
-  room.push(&folders, top)
-  var next: u32 = 0
+  let all = stack(Lists.List(FileSystem.Entry))
+  // A folder that cannot be read may hide a token.
+  if not FileSystem.list_all(top, &room, &all, &why) { return true }
   var count: u32 = 0
-  while next < folders.count bound 10000 {
-    let own = stack(Lists.List(FileSystem.Entry))
-    let _ = FileSystem.list(folders.used()[next] else "", &room, &own, &why)
-    next += 1
-    for one in own.used() {
-      if one.kind == .folder { room.push(&folders, one.path) }
-      if Texts.find(text = one.path, part = GitHubRestStand.token_front) != none { return true }
-      if one.kind != .file { continue }
-      sat(count += 1)
-      let text = FileSystem.read(one.path, 1 << 22, &room, &why) else ""
-      if Texts.find(text = text, part = GitHubRestStand.token_front) != none { return true }
-    }
+  for one in all.used() {
+    if Texts.contains(text = one.path, part = GitHubRestStand.token_front) { return true }
+    if one.kind != .file { continue }
+    sat(count += 1)
+    let text = FileSystem.read(one.path, 1 << 22, &room, &why) else ""
+    if Texts.contains(text = text, part = GitHubRestStand.token_front) { return true }
   }
   return count == 0
 }
@@ -159,11 +150,17 @@ positional fn first_time(r: &TrialRuns.Run, from: &Memory.Source) {
   puts(&r, "one/worlds/pond/pond.puck", "module Pond\nlet a = 1\n\n\n\n\n\nlet z = 1\n")
   puts(&r, "one/worlds/pond/frog.puck", "module Frog\n")
   puts(&r, "one/worlds/pond/puck.png", "no source")
-  refuses(&r, "no repository of that name", does(&r, "one", key, ["look", "meadow"], &from), "a", "does not see it")
+  refuses(
+    &r,
+    "no repository of that name",
+    does(&r, "one", key, ["look", "meadow"], &from),
+    "a",
+    "can access the repository",
+  )
   refuses(&r, "no name at all", does(&r, "one", key, ["look", "a/b/c"], &from), "a", "owner/name")
   let over = does(&r, "one", "github_pat_made-up-other", ["look", "meadow"], &from)
-  refuses(&r, "a key that is over", over, "k", "new one")
-  refuses(&r, "what is no key", does(&r, "one", "a key", ["look", "meadow"], &from), "k", "no key")
+  refuses(&r, "a key that is over", over, "k", "new token")
+  refuses(&r, "what is no key", does(&r, "one", "a key", ["look", "meadow"], &from), "k", "Invalid GitHub token")
   makes(&r, "meadow")
   let looked = does(&r, "one", key, ["look", "meadow"], &from)
   tells(&r, "an empty repository", looked, ["u\tsomebody\t", "r\tsomebody/meadow\tpublic writes empty\tmain\t"])
@@ -224,7 +221,7 @@ positional fn both_sides(r: &TrialRuns.Run, from: &Memory.Source) {
   tells(&r, "and the work of others is still there", hill, ["c\t"])
   is_text(&r, "as it was", "two/worlds/hill/hill.puck", "module Hill\n")
   // A source that is gone here goes there too.
-  let gone = at(&r, "site/one/worlds/pond/toad.puck")
+  let gone = TrialRuns.path(&r, "site/one/worlds/pond/toad.puck")
   let _ = FileSystem.remove(gone, stack(SystemErrors.Failure))
   tells(&r, "a source that is gone", does(&r, "one", "", ["state", "pond"], &from), ["m\ttoad.puck\t"])
   tells(&r, "goes there too", does(&r, "one", key, ["publish", "pond", ""], &from), ["s\thttp"])
@@ -251,20 +248,31 @@ positional fn clashes(r: &TrialRuns.Run, from: &Memory.Source) {
     [clash],
   )
   is_text(&r, "the world keeps its own", "two/worlds/pool/pond.puck", "module Pond\nlet a = 4\n")
-  refuses(&r, "nothing goes up by then", does(&r, "two", key, ["publish", "pool", ""], &from), "o", "settle")
-  refuses(&r, "nor ends it without a choice", does(&r, "two", key, ["finish", "pool"], &from), "o", "Choose first")
+  refuses(
+    &r,
+    "nothing goes up by then",
+    does(&r, "two", key, ["publish", "pool", ""], &from),
+    "o",
+    "merge conflicts first",
+  )
+  refuses(
+    &r,
+    "nor ends it without a choice",
+    does(&r, "two", key, ["finish", "pool"], &from),
+    "o",
+    "Choose which version",
+  )
   let both = does(&r, "two", "", ["settle", "pool", "pond.puck", "both"], &from)
   tells(&r, "both of them one below the other", both, ["x\tpond.puck\tthere\tthere\tboth\n"])
   let text = text_of(&r, "two/worlds/pool/pond.puck")
-  let has_both = Texts.find(text = text, part = "let a = 3\n") != none
-      and Texts.find(text = text, part = "let a = 4\n") != none
+  let has_both = Texts.contains(text = text, part = "let a = 3\n") and Texts.contains(text = text, part = "let a = 4\n")
   TrialRuns.hold(&r, "stand in the world", has_both, text)
   refuses(
     &r,
     "and have to be put right",
     does(&r, "two", key, ["finish", "pool"], &from),
     "o",
-    "There is still a place",
+    "remaining conflict markers",
   )
   puts(&r, "two/worlds/pool/pond.puck", "module Pond\nlet a = 34\n")
   let over = does(&r, "two", key, ["finish", "pool"], &from)
@@ -286,7 +294,7 @@ positional fn clashes(r: &TrialRuns.Run, from: &Memory.Source) {
   tells(&r, "can be given up as a whole", does(&r, "two", "", ["leave", "pool"], &from), ["a\t1\t"])
   is_text(&r, "and the world is as before", "two/worlds/pool/pond.puck", "module Pond\nlet a = 8\n")
   // One side takes the source away.
-  let gone = at(&r, "site/two/worlds/pool/pond.puck")
+  let gone = TrialRuns.path(&r, "site/two/worlds/pool/pond.puck")
   let _ = FileSystem.remove(gone, stack(SystemErrors.Failure))
   let without = does(&r, "two", key, ["publish", "pool", ""], &from)
   tells(&r, "a source that is gone on one side", without, ["x\tpond.puck\tgone\tthere\t\n"])
@@ -315,14 +323,14 @@ positional fn branches(r: &TrialRuns.Run, from: &Memory.Source) {
   puts(&r, "one/worlds/lake/lake.puck", "module Lake\nlet a = 1\n")
   tells(&r, "and goes on", does(&r, "one", key, ["publish", "lake", ""], &from), ["s\thttp"])
   puts(&r, "two/worlds/lake/lake.puck", "module Lake\n")
-  refuses(&r, "a name that is taken", does(&r, "two", key, begin, &from), "t", "branch of that name")
+  refuses(&r, "a name that is taken", does(&r, "two", key, begin, &from), "t", "branch already exists")
   // Somebody removes the branch.
-  let here = at(&r, "github/somebody/meadow.git/refs/heads/puck/lake")
+  let here = TrialRuns.path(&r, "github/somebody/meadow.git/refs/heads/puck/lake")
   let is_gone = FileSystem.remove(here, stack(SystemErrors.Failure))
   puts(&r, "one/worlds/lake/lake.puck", "module Lake\nlet a = 2\n")
   let after = does(&r, "one", key, ["publish", "lake", ""], &from)
   TrialRuns.hold(&r, "a branch that is gone there", is_gone, here)
-  refuses(&r, "does not come back by itself", after, "a", "no such repository or branch")
+  refuses(&r, "does not come back by itself", after, "a", "Repository or branch not found")
   is_text(&r, "and nothing is lost here", "one/worlds/lake/lake.puck", "module Lake\nlet a = 2\n")
 }
 
@@ -330,7 +338,7 @@ positional fn branches(r: &TrialRuns.Run, from: &Memory.Source) {
 
 positional fn strangers(r: &TrialRuns.Run, from: &Memory.Source) {
   let long = &stack([u8; 600000])
-  for i in 0..length(long) { long[i] = '/' }
+  Views.fill(to = long, value = '/')
   others(&r, "other", "a b/one.puck", "module One\n")
   others(&r, "other", "a b/long.puck", long)
   others(&r, "other", "a b/deep/two.puck", "module Two\n")
@@ -358,7 +366,7 @@ positional fn strangers(r: &TrialRuns.Run, from: &Memory.Source) {
   )
   is_text(&r, "with its source alone", "two/worlds/three/three.puck", "module Three\n")
   let none_there = does(&r, "two", "", ["open", "none", repository, "other", "notes/"], &from)
-  refuses(&r, "a folder without sources", none_there, "o", "no sources")
+  refuses(&r, "a folder without sources", none_there, "o", "at least one .puck file")
   refuses(
     &r,
     "a world that is on no GitHub",

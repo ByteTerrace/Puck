@@ -54,7 +54,7 @@ export positional fn find(
     c.read(&body)
     let uses: &[u32] = c.room.zeros(c.values.count)
     let order = c.order(0)
-    for at in order { for v in c.reads(at) { uses[v] = sat(uses[v] + 1) else { return } } }
+    if not c.count_reads(uses) { return }
     let calls = stack(Lists.List(Straight))
     let refused = stack(Lists.List(Straight))
     for at in order {

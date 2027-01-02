@@ -9,6 +9,7 @@ import Engines
 import Os
 import Texts
 import Timers
+import Views
 
 export struct Script {
   is_on: bool = false
@@ -27,7 +28,7 @@ export struct Script {
 
 export positional fn open(s: &Script, path: [u8]) -> bool {
   let name = stack([u8; 1024])
-  for i in 0..min(length(path), 1023) { name[i] = path[i] }
+  Views.copy(to = &name, from = path[0..min(length(path), 1023)])
   let file = unsafe { Os.open_read(path = address(name)) }
   if file == 0 { return false }
   var count: u64 in 0..=65536 = 0
@@ -61,7 +62,7 @@ export positional fn open(s: &Script, path: [u8]) -> bool {
 export positional fn next(s: &Script) -> [u8]? {
   let rest = s.text[s.at..s.count] else { return none }
   if length(rest) == 0 { return none }
-  let end = min(Texts.find(text = rest, part = "\n") else length(rest), length(rest))
+  let end = Texts.end_of_part(rest, '\n')
   s.at = u32(min(s.at + end + 1, 200000))
   let line = rest[0..end]
   if length(line) > 0 and line[length(line) - 1] == '\r' { return line[0..length(line) - 1] }
@@ -96,14 +97,13 @@ const named: [Named] = [
 export positional fn key_in(text: [u8], nth: u32) -> u16? {
   let name = Texts.nth_part(text, '+', nth)
   if length(name) == 0 { return none }
-  for k in named { if k.name == name { return k.code } }
-  return none
+  return first(for k in named where k.name == name { k.code })
 }
 
 /// Has the engine speak what a file has, in the place of a microphone.
 export positional fn speak(e: &Engines.Engine, path: [u8]) {
   let name = stack([u8; 1024])
-  for i in 0..min(length(path), 1023) { name[i] = path[i] }
+  Views.copy(to = &name, from = path[0..min(length(path), 1023)])
   let file = unsafe { Os.open_read(path = address(name)) }
   let at = unsafe { Os.reserve(bytes = 1 << 26) }
   if unsafe { file == 0 or at == null } { return }
@@ -121,8 +121,9 @@ export positional fn speak(e: &Engines.Engine, path: [u8]) {
 }
 
 export positional fn name_shot(s: &Script, path: [u8]) {
-  s.shot_count = u32(min(length(path), 511))
-  for i in 0..s.shot_count { s.shot[i] = path[i] else 0 }
+  let count = min(length(path), 511)
+  Views.copy(to = &s.shot, from = path[0..count])
+  s.shot_count = u32(count)
   s.shot[s.shot_count] = 0
 }
 
@@ -156,7 +157,7 @@ export positional fn write_shot(s: &Script, pixels: [u32], step: u32, wide: u32 
 
 export positional fn write_file(path: [u8], text: [u8]) {
   let name = stack([u8; 1024])
-  for i in 0..min(length(path), 1023) { name[i] = path[i] }
+  Views.copy(to = &name, from = path[0..min(length(path), 1023)])
   let _ = unsafe { Os.remove(path = address(name)) }
   let file = unsafe { Os.open_over(path = address(name)) }
   let _ = Os.write(file = file, bytes = text)

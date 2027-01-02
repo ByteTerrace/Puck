@@ -12,7 +12,9 @@ import Bytes
 import Cpu
 import Faults
 import Instants
+import Integers
 import Pages
+import Views
 import WebStartup
 import Timers
 
@@ -450,7 +452,7 @@ export unsafe fn end_started(started: ptr) {
 /// The program lies where the page puts it.
 export fn own_path(to: &[u8; path_room]) -> [u8]? {
   let name = "/puckc.wasm"
-  for k in 0..length(name) { to[k] = name[k] }
+  Views.copy(to = to, from = name)
   return to[0..length(name)]
 }
 
@@ -573,7 +575,7 @@ export fn step_aside() {
 
 // Memory for the stack of a thread, whose end is the greatest address, a multiple of 16.
 unsafe fn stack_end(bytes: u64) -> ptr {
-  let some = max(bytes, Spaces.step) & ~15u64
+  let some = Integers.align_down(x = max(bytes, Spaces.step), to = 16)
   let at = reserve(bytes = some)
   return if at == null then null else at + some
 }

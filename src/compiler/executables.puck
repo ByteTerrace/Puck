@@ -44,7 +44,7 @@ export const far: u64 = 1 << 40
 
 /// Returns [x] rounded up to a multiple of [to], or [far] if that is less.
 export fn up(x: u64, to: u64 in 1..=4096) -> u64 in 0..=far {
-  return min(Integers.align_up(x = x, to = to) else far, far)
+  return min(Integers.align_up_sat(x = x, to = to), far)
 }
 
 example { up(x = 0, to = 8) == 0 and up(x = 1, to = 8) == 8 and up(x = 4096, to = 4096) == 4096 }

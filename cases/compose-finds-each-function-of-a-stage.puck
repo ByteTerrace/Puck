@@ -1,0 +1,25 @@
+/// A stage that runs on a processor calls a function of `Float32` for each step that a card has an instruction for.
+/// They are found by their names, so each has the name that it is written with, whatever functions with two versions
+/// the module takes from others.
+// puckc compose --out out/own
+module EachStep
+state { clock: u32 = 0 }
+tick { clock = wrap(clock + 1) }
+pass mark: graphics(screen) {
+  vertex(i: vertex_index) -> (position, at: float32x2) { ((corner(i), 0, 1), corner(i)) }
+  fragment(at: float32x2) -> color0 {
+    let wave = sin_turns(at.x) + cos_turns(at.y) + Angles.from_vector(v = at + (2, 0)) else 0
+    let curve = pow(at.x + 2, 2.2) + exp(at.y) + fract(at.x * 7) + smoothstep(0.2, 0.8, at.y)
+    let steps: u32 = sat(floor(at.x * 9))
+    let others: i32 = sat(floor(at.y * 9 - 4))
+    let near: u32 = sat(round(at.x * 9))
+    let nearer: i32 = sat(round(at.y * 9 - 4))
+    (wave, curve, float32(steps) + float32(near), float32(others) + float32(nearer))
+  }
+  draw 3
+}
+world each_step {
+  rate 60
+  EachStep()
+  budget { cpu 32 KiB, gpu 1 MiB }
+}

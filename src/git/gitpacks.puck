@@ -16,11 +16,14 @@
 module GitPacks
 import FileSystem
 import GitDeltas
+import GitFiles
 import GitIds
+import GitTables
 import GitTroubles
 import Inflates
 import Lists
 import Memory
+import Readers
 import Startup
 import Supplies
 import SystemErrors
@@ -130,8 +133,6 @@ export positional fn close(p: &Packs) {
   }
 }
 
-positional fn short(why: &GitTroubles.Trouble) -> bool { return GitTroubles.refuse(&why, .no_memory, "", "") }
-
 /// Adds the packs in [folder] that are not known yet. A folder that is not there has none.
 export positional fn add_folder(p: &Packs, folder: [u8], why: &GitTroubles.Trouble) -> bool {
   let disk = stack(SystemErrors.Failure)
@@ -145,12 +146,7 @@ export positional fn add_folder(p: &Packs, folder: [u8], why: &GitTroubles.Troub
     if any(for one in p.packs.used() { one.path == path }) { continue }
     p.room.push(&p.packs, Pack(path = path, fanout = [], buckets = []))
   }
-  return not p.room.short or short(&why)
-}
-
-positional fn big(bytes: [u8], at: u64) -> u32 {
-  let own = bytes[at..at + 4] else { return 0 }
-  return bswap(load(u32, own))
+  return not p.room.short or GitTroubles.no_memory(&why)
 }
 
 // Reads just [to] of [file] from [at] on.
@@ -181,22 +177,22 @@ positional fn open_pack_files(p: &Packs, one: &Pack, why: &GitTroubles.Trouble) 
   one.buckets = p.room.zeros(buckets)
   let index = p.room.joined(stack([one.path, ".idx"]))
   let pack = p.room.joined(stack([one.path, ".pack"]))
-  if p.room.short { return short(&why) }
+  if p.room.short { return GitTroubles.no_memory(&why) }
   if not FileSystem.open(&one.index, index, .reads, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   if not FileSystem.open(&one.file, pack, .reads, &disk) { return GitTroubles.refuse_disk(&why, &disk) }
   one.size = FileSystem.size_of(&one.file, &disk) else { return GitTroubles.refuse_disk(&why, &disk) }
   let index_size = FileSystem.size_of(&one.index, &disk) else { return GitTroubles.refuse_disk(&why, &disk) }
   let head = stack([u8; index_head])
   if not read_file(&one.index, 0, head, &why) { return false }
-  if big(head, 0) != index_magic or big(head, 4) != 2 {
+  if GitFiles.big_word(head, 0) != index_magic or GitFiles.big_word(head, 4) != 2 {
     return GitTroubles.refuse(&why, .not_supported, "this index of a pack is not of version 2", index)
   }
   var before: u32 = 0
   for i in 0..buckets {
-    let count = big(head, 8 + u64(i) * word)
+    let count = GitFiles.big_word(head, 8 + u64(i) * word)
     if count < before { return GitTroubles.refuse(&why, .damaged, "the index is damaged", index) }
     before = count
-    let there = one.fanout[i..i + 1] else { return short(&why) }
+    let there = one.fanout[i..i + 1] else { return GitTroubles.no_memory(&why) }
     there[0] = count
   }
   one.count = before
@@ -204,10 +200,10 @@ positional fn open_pack_files(p: &Packs, one: &Pack, why: &GitTroubles.Trouble) 
   let least = index_head + u64(before) * (bytes + 2 * word) + 2 * bytes
   let start = stack([u8; pack_head])
   if not read_file(&one.file, 0, start, &why) { return false }
-  if index_size < least or big(start, 8) != before {
+  if index_size < least or GitFiles.big_word(start, 8) != before {
     return GitTroubles.refuse(&why, .damaged, "the index does not fit its pack", index)
   }
-  if big(start, 0) != pack_magic or big(start, 4) != 2 {
+  if GitFiles.big_word(start, 0) != pack_magic or GitFiles.big_word(start, 4) != 2 {
     return GitTroubles.refuse(&why, .not_supported, "this pack is not of version 2", pack)
   }
   return true
@@ -227,7 +223,7 @@ positional fn bucket_of(p: &Packs, nth: u32, first: u32 in 0..buckets, why: &Git
   let names: &[u8] = p.room.zeros(count * bytes)
   let places: &[u8] = p.room.zeros(count * word)
   if p.room.short {
-    let _ = short(&why)
+    let _ = GitTroubles.no_memory(&why)
     return none
   }
   let all = u64(one.count)
@@ -240,26 +236,21 @@ positional fn bucket_of(p: &Packs, nth: u32, first: u32 in 0..buckets, why: &Git
 // Where [id] stands or would stand in [names].
 positional fn position_of(names: [u8], id: GitIds.Id, naming: GitIds.Naming) -> u32 {
   let bytes = GitIds.bytes_of(naming)
-  var low: u32 = 0
-  var high = length(names) / bytes
-  while low < high bound 40 {
-    let middle = low / 2 + high / 2 + (low & high & 1)
-    let own = names[u64(middle) * bytes..u64(middle) * bytes + bytes] else { break }
-    if GitIds.is_before(GitIds.read(own, naming), id) { low = middle + 1 } else { high = middle }
-  }
-  return low
+  return clamp(Views.partition_of(count = length(names) / bytes, before = (at) {
+    if let own = names[at * bytes..at * bytes + bytes] then GitIds.is_before(GitIds.read(own, naming), id) else false
+  }))
 }
 
 // The place of the object [nth] of the part [own] of the pack [pack].
 positional fn place_of(p: &Packs, pack: u32, own: Bucket, nth: u32, why: &GitTroubles.Trouble) -> u64? {
-  let near = big(own.places, u64(nth) * word)
+  let near = GitFiles.big_word(own.places, u64(nth) * word)
   if near & is_far == 0 { return near }
   let there = p.packs.used()[pack..pack + 1] else { return none }
   let far = stack([u8; 8])
   let bytes = GitIds.bytes_of(p.naming)
   let table = index_head + u64(there[0].count) * (bytes + 2 * word)
   if not read_file(&there[0].index, table + 8 * u64(near & ~is_far), far, &why) { return none }
-  return (u64(big(far, 0)) << 32) | big(far, 4)
+  return Views.read_big_number(far, 0, 8, 0u64)
 }
 
 /// Returns where the object [id] lies, or `none`, with [GitTroubles.Trouble.kind] left as it was if no pack has it.
@@ -345,7 +336,7 @@ export positional fn view(p: &Packs, nth: u32, at: u64, least: u64, why: &GitTro
     p.long.clear()
     p.room.reserve(&p.long, sat(wanted + Inflates.slack_before))
     let all = p.long.memory[0..wanted] else {
-      let _ = short(&why)
+      let _ = GitTroubles.no_memory(&why)
       return none
     }
     if not read_file(&one[0].file, at, all, &why) { return none }
@@ -364,7 +355,7 @@ export positional fn view(p: &Packs, nth: u32, at: u64, least: u64, why: &GitTro
   if length(own.bytes) == 0 {
     own.bytes = p.room.zeros(window_bytes + Inflates.slack_before)
     if p.room.short {
-      let _ = short(&why)
+      let _ = GitTroubles.no_memory(&why)
       return none
     }
   }
@@ -398,19 +389,17 @@ export const most_head: u64 = 10 + GitIds.most_bytes
 
 /// Reads the head at the start of [bytes], or returns `none` if it is none.
 export positional fn head_of(bytes: [u8], naming: GitIds.Naming) -> Head? {
-  var at: u64 = 0
   var head = Head()
-  var own = bytes[0] else { return none }
+  let own = bytes[0] else { return none }
   let kind = (own >> 4) & 7
   head.count = own & 15
-  at = 1
-  var shift: u32 = 4
-  while own >= 128 bound 10 {
-    own = bytes[at] else { return none }
-    if shift > 57 { return none }
-    head.count = head.count | (u64(own & 127) << shift)
-    shift = shift + 7
-    at = at + 1
+  var at: u64 = 1
+  if own >= 128 {
+    // The rest of the count, above those four bits, is a number as LEB128 has it, of 8 bytes at most.
+    let r = stack(Readers.Reader(rest = bytes[min(at, length(bytes))..]))
+    head.count = head.count | wrap(r.leb(56) << 4)
+    if r.cut { return none }
+    at = sat(length(bytes) - length(r.rest))
   }
   match kind {
     1 { head.kind = .commit }
@@ -418,15 +407,10 @@ export positional fn head_of(bytes: [u8], naming: GitIds.Naming) -> Head? {
     3 { head.kind = .blob }
     4 { head.kind = .tag }
     6 {
-      own = bytes[at] else { return none }
-      at = at + 1
-      head.back = own & 127
-      while own >= 128 bound 8 else { return none } {
-        own = bytes[at] else { return none }
-        at = at + 1
-        head.back = wrap(((head.back + 1) << 7) | (own & 127))
-      }
+      let r = stack(Texts.Cursor(rest = bytes[min(at, length(bytes))..]))
+      head.back = GitTables.take_number(&r) else { return none }
       if head.back == 0 { return none }
+      at = sat(length(bytes) - length(r.rest))
     }
     7 {
       let id = bytes[at..at + GitIds.bytes_of(naming)] else { return none }
@@ -472,7 +456,7 @@ positional fn damaged(p: &Packs, nth: u32, why: &GitTroubles.Trouble) -> bool {
 
 /// Unpacks the [count] bytes whose packed ones begin at [at] into the start of [to], which can have more room.
 export positional fn unpack(p: &Packs, nth: u32, at: u64, count: u64, to: &[u8], why: &GitTroubles.Trouble) -> bool {
-  let room = to[0..count] else { return short(&why) }
+  let room = to[0..count] else { return GitTroubles.no_memory(&why) }
   // Zlib gets no longer than this from what it cannot pack.
   var least = count + count / 1000 + 64
   for _ in 0..2 {
@@ -605,7 +589,7 @@ export positional fn read(
     }
     p.room.push(&p.steps, Step(at = at, count = head.count))
     if p.room.short {
-      let _ = short(&why)
+      let _ = GitTroubles.no_memory(&why)
       return none
     }
     at = p.base_of(nth, at, head, &why) else { return none }
@@ -682,7 +666,7 @@ positional fn fetch(p: &Packs, own: Kept, at: u64, why: &GitTroubles.Trouble) ->
 positional fn make_room(to: &Lists.List(u8), count: u64, room: &Supplies.Supply, why: &GitTroubles.Trouble) -> bool {
   to.clear()
   room.reserve(&to, sat(count + Inflates.slack_behind))
-  if length(to.memory) < count { return short(&why) }
-  to.count = u32(count) else { return short(&why) }
+  if length(to.memory) < count { return GitTroubles.no_memory(&why) }
+  to.count = u32(count) else { return GitTroubles.no_memory(&why) }
   return true
 }

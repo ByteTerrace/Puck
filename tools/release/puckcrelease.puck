@@ -42,16 +42,12 @@ unsafe fn command(start: ptr) -> u32 {
   let given = stack(Lists.List(Environment.Argument))
   if not p.environment.arguments(&p.room, &given, &why) { return p.end(refused(&p, &why)) }
   let words = given.used()
-  let verb = word(words, 0)
+  let verb = Environment.word(words, 0)
   if verb == "write" and length(words) == 5 { return p.end(written(&p, words)) }
   if verb == "check" and length(words) == 4 { return p.end(checked(&p, words)) }
-  if verb == "name" and length(words) == 2 { return p.end(named(&p, word(words, 1))) }
+  if verb == "name" and length(words) == 2 { return p.end(named(&p, Environment.word(words, 1))) }
   Console.write_error(usage)
   return p.end(2)
-}
-
-positional fn word(all: [Environment.Argument], nth: u32) -> [u8] {
-  return (all[nth] else Environment.Argument()).text
 }
 
 positional fn wrong(p: &Program.Program, parts: [[u8]]) -> u32 {
@@ -80,16 +76,16 @@ positional fn measured(
 // ---- Writing
 
 positional fn written(p: &Program.Program, words: [Environment.Argument]) -> u32 {
-  let landing = VersionNumbers.parse(text = word(words, 2)) else {
-    return wrong(&p, ["`", word(words, 2), "` is no landing: one is named by its version, such as 0.0.1"])
+  let landing = VersionNumbers.parse(text = Environment.word(words, 2)) else {
+    return wrong(&p, ["`", Environment.word(words, 2), "` is no landing: one is named by its version, such as 0.0.1"])
   }
   let made = stack(Lists.List(u8))
   let why = stack(SystemErrors.Failure)
   let one = stack(CompilerReleases.File)
-  CompilerReleases.put_head(&p.room, word(words, 1), landing, &made)
+  CompilerReleases.put_head(&p.room, Environment.word(words, 1), landing, &made)
   var count: u32 = 0
   for platform in stack([CompilerReleases.Platform.all, .download, .linux_x64, .win_x64]) {
-    let folder = p.room.joined([word(words, 3), "/", CompilerReleases.platforms[u32(platform)]])
+    let folder = p.room.joined([Environment.word(words, 3), "/", CompilerReleases.platforms[u32(platform)]])
     let found = stack(Lists.List(FileSystem.Entry))
     if not FileSystem.list_all(folder, &p.room, &found, &why) { return refused(&p, &why) }
     for entry_ in found.used() {
@@ -105,7 +101,9 @@ positional fn written(p: &Program.Program, words: [Environment.Argument]) -> u32
   let head = stack(CompilerReleases.Head)
   let verdict = CompilerReleases.read(made.used(), &head)
   if verdict != .none { return wrong(&p, ["the list has ", CompilerReleases.words_of(verdict)]) }
-  if not FileSystem.write(word(words, 4), made.used(), .stored, FileSystem.How(), &why) { return refused(&p, &why) }
+  if not FileSystem.write(Environment.word(words, 4), made.used(), .stored, FileSystem.How(), &why) {
+    return refused(&p, &why)
+  }
   Console.write(p.room.joined(["landing ", head.name, ", ", p.room.decimal(count), " files\n"]))
   return 0
 }
@@ -136,13 +134,13 @@ positional fn named(p: &Program.Program, path: [u8]) -> u32 {
 }
 
 positional fn checked(p: &Program.Program, words: [Environment.Argument]) -> u32 {
-  let platform = CompilerReleases.platform_named(word(words, 2)) else {
-    return wrong(&p, ["`", word(words, 2), "` is no platform"])
+  let platform = CompilerReleases.platform_named(Environment.word(words, 2)) else {
+    return wrong(&p, ["`", Environment.word(words, 2), "` is no platform"])
   }
   if platform == .all { return wrong(&p, ["name the platform of a machine, not `all`"]) }
   let head = stack(CompilerReleases.Head)
-  if not opened(&p, word(words, 1), &head) { return 1 }
-  let folder = word(words, 3)
+  if not opened(&p, Environment.word(words, 1), &head) { return 1 }
+  let folder = Environment.word(words, 3)
   let why = stack(SystemErrors.Failure)
   // A lookup alone can follow a link or find a different spelling on Windows.
   let found = stack(Lists.List(FileSystem.Entry))

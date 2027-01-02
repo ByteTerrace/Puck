@@ -11,6 +11,7 @@ import OperatorRules
 import Pir
 import Rules
 import Supplies
+import Texts
 
 // The text is read in this many parts, each into a constant of its own, since one constant has a limit of steps
 // (4,194,304) and the whole text takes more. A part that passes the limit is refused with those words: then more parts
@@ -38,10 +39,8 @@ const no_term: Rules.Term = Rules.Term(
 positional fn begins(at: u64) -> u64 {
   if at == 0 { return 0 }
   let text = OperatorRules.table
-  for k in 0..length(text) {
-    if k + 1 >= at and text[k] == '\n' { return k + 1 }
-  }
-  return length(text)
+  let rest = text[at - 1..] else { return length(text) }
+  return min(sat(at + Texts.end_of_part(rest, '\n')), length(text))
 }
 
 // The lines of the part [nth]: those that begin in the [nth] of [slices] equal pieces of the text.

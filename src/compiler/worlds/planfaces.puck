@@ -14,6 +14,7 @@ import Arenas
 import Desks
 import Drafts
 import Edges
+import Integers
 import Interfaces
 import Kinds
 import LayoutWriter
@@ -253,10 +254,7 @@ example {
 // The numbers [parts] of what the member or payload [of] begins with, read from the bytes: of its value, or of each of
 // the [times] elements of an array that says one for each. One value for all elements is laid once.
 positional fn worded(s: &Subjects.Subject, of: Types.Part, parts: [Interfaces.Part], times: u32) -> [u256] {
-  var type = of.type
-  if times == 1 {
-    while s.row(type).is.form == .array bound Desks.most_nested { type = s.row(type).is.of }
-  }
+  let type = if times == 1 then s.cell_of(of.type) else of.type
   let image = begun(&s, type, of.start)
   let stride = length(image) / max(times, 1)
   let all: &[u256] = s.kept.zeros(u64(times) * Interfaces.lanes(parts))
@@ -372,18 +370,14 @@ positional fn lay(
 ) depth Desks.most_nested bound greatest(u32) {
   let row = s.row(type)
   if run == 0 and row.traits & .begins_apart == .none { return }
-  let table = &s.desk.types[0] else { return }
   if row.is.form == .array {
     let of = s.row(row.is.of)
     let align = max(of.align, 1)
-    let stride = sat(sat(of.bytes + (align - 1)) / align * align)
+    let stride = Integers.align_down(x = sat(of.bytes + (align - 1)), to = align)
     let bytes = s.text(run)
-    var inner = row.is.of
-    while s.row(inner).is.form == .array bound Desks.most_nested { inner = s.row(inner).is.of }
-    var lanes: u64 = 0
-    for atom in table.atoms(inner) { lanes += u64(max(s.row(atom).is.lanes, 1)) }
+    let inner = s.cell_of(row.is.of)
     // Of one value for all elements each has the same.
-    let is_each = run == 0 or length(bytes) <= (32 * lanes)
+    let is_each = run == 0 or length(bytes) <= run_bytes(&s, inner)
     let room = length(bytes) / max(row.is.count, 1)
     for nth in 0..row.is.count {
       let own = if is_each then run else s.run(bytes[nth * room..][0..room] else "")
@@ -841,20 +835,13 @@ positional fn word_of(kind: Kinds.Kind) -> [u8] {
 
 // The exported types, in the order of their names.
 positional fn exported(s: &Subjects.Subject, f: &Face) -> [u32] {
-  let all: &[u32] = s.kept.zeros(count(for one in s.m.declared.used() where one.is_exported))
-  var last: [u8] = ""
+  let sorted = stack(Lists.List(Modules.Declared))
+  for one in s.m.declared.used() { if one.is_exported { s.kept.push(&sorted, one) } }
+  s.kept.sort(items = sorted.used(), less = (a, b) { Views.is_less(a = s.text(a.name), b = s.text(b.name)) })
+  let all: &[u32] = s.kept.zeros(sorted.count)
   for k in 0..length(all) {
-    var next: u32 = 0
-    var best: [u8] = ""
-    for one in s.m.declared.used() {
-      let name = s.text(one.name)
-      if one.is_exported and Views.is_less(a = last, b = name) and (best == "" or Views.is_less(a = name, b = best)) {
-        next = one.type
-        best = name
-      }
-    }
-    last = best
-    all[k] = type(&s, &f, next)
+    let one = sorted.used()[k] else { break }
+    all[k] = type(&s, &f, one.type)
   }
   return all
 }
@@ -1116,10 +1103,7 @@ positional fn begins(s: &Subjects.Subject, part: Types.Part) -> u32 {
     element = at.of
     at = s.row(element).is
   }
-  let table = &s.desk.types[0] else { return 1 }
-  var lanes: u64 = 0
-  for atom in table.atoms(element) { lanes += u64(max(s.row(atom).is.lanes, 1)) }
-  return if length(s.text(part.start)) > (run_lane * lanes) then 2 else 1
+  return if length(s.text(part.start)) > run_bytes(&s, element) then 2 else 1
 }
 
 // The members that the run [run] lists. With [says_fills], as a struct of which values are made has them, one that

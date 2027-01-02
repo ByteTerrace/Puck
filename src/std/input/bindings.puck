@@ -17,6 +17,7 @@
 /// A program that is no world reads the same: [hear] takes each change of the stream, and [take] tells what came of
 /// them.
 module Bindings
+import BitWords
 import Controls
 import GamepadModels
 import Texts
@@ -139,7 +140,7 @@ fn time_of(bind: Bind) -> u32 {
 }
 
 fn is_down(r: &Reader, control: u32 in 0..Controls.most) -> bool {
-  return (r.down[control >> 6] >> (control & 63)) & 1 != 0
+  return BitWords.contains(of = r.down, number = control)
 }
 
 // How many others a row asks for, or none if one of them is up.
@@ -176,8 +177,7 @@ fn double_of(binds: [Bind], control: u32) -> Bind {
 }
 
 fn press(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32) {
-  let bit = 1u64 << (control & 63)
-  if r.down[control >> 6] & bit != 0 { return }
+  if r.is_down(control) { return }
   r.touched = control
   // Of the rows of this control those act that ask for the most others: Ctrl+S is no S.
   var asked: u32 = 0
@@ -190,7 +190,7 @@ fn press(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32)
     }
     asked = max(asked, r.company(binds[i]) else 0)
   }
-  r.down[control >> 6] = r.down[control >> 6] | bit
+  BitWords.add(to = r.down, number = control)
   let is_second = any(for i in 0..count where binds[i].control == control
       and binds[i].how == .double
       and r.rows[i].waits)
@@ -225,9 +225,8 @@ fn press(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32)
 }
 
 fn release(r: &Reader, binds: [Bind], control: u32 in 1..Controls.most, time: u32) {
-  let bit = 1u64 << (control & 63)
-  if r.down[control >> 6] & bit == 0 { return }
-  r.down[control >> 6] = r.down[control >> 6] & ~bit
+  if not r.is_down(control) { return }
+  BitWords.remove(from = r.down, number = control)
   let doubles = double_of(binds = binds, control = control).control != 0
   for i in 0..min(length(binds), binds_most) {
     let bind = binds[i]
@@ -304,7 +303,7 @@ export fn forget_pad(r: &Reader, binds: [Bind]) {
     r.rows[i] = Row()
   }
   for control in Controls.first_button..=Controls.right_stick {
-    if on_pad(control) { r.down[control >> 6] = r.down[control >> 6] & ~(1u64 << (control & 63)) }
+    if on_pad(control) { BitWords.remove(from = r.down, number = control) }
   }
   r.sticks = 0
   r.triggers = 0
@@ -342,7 +341,7 @@ export fn hear(r: &Reader, binds: [Bind], change: Controls.Change) {
 /// new rows if it only says where something goes. Anything else has to be pressed again.
 export fn change_table(r: &Reader, was: [Bind], now: [Bind], time: u32) {
   for i in 0..min(length(was), binds_most) { r.end(binds = was, i = i) }
-  for i in 0..binds_most { r.rows[i] = Row() }
+  Views.fill(to = r.rows, value = Row())
   let asked = stack([u8; Controls.most])
   r.longest(binds = now, asked = &asked)
   for i in 0..min(length(now), binds_most) {
@@ -769,9 +768,7 @@ fn number_of(names: [[u8]], name: [u8]) -> u8 in 0..most? {
 }
 
 fn count_free(binds: [Bind], command: u32) -> u64 {
-  var count: u64 = 0
-  for it in binds { if it.control == 0 or it.command == command { count = (count + 1) } }
-  return count
+  return count(for it in binds where it.control == 0 or it.command == command)
 }
 
 fn read_bind(text: [u8], command: u8 in 0..most) -> Bind? {

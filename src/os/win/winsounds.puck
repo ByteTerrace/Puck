@@ -5,7 +5,9 @@ module WinSounds
 import SoundLinks
 import SoundWays
 import Texts
+import Utf16
 import Uuids
+import Views
 
 unsafe {
   foreign c {
@@ -329,7 +331,7 @@ unsafe {
       let frames = min(count, s.frames, 1 << 20)
       let sound = view_from_pointer([float32x2], from, frames)
       let out = view_from_pointer(&[float32x2], ptr(to[0]), frames)
-      for i in 0..frames { out[i] = sound[i] }
+      Views.copy_items(to = out, from = sound)
       let _ = release_buffer(at = method(s.service, 4), of = s.service, frames = count, flags = 0)
     }
 
@@ -351,7 +353,7 @@ positional fn write_name(number: u32, to: &[u16; 40]) {
   let w = stack(Texts.Writer(to = bytes))
   w.write("Local\\puck.sound.")
   w.write_number(number)
-  for i in 0..40 { to[i] = bytes[i] }
+  Utf16.widen(text = w.written() else "", to = to)
 }
 example {
   let to = stack([u16; 40])

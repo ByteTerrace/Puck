@@ -9,6 +9,7 @@ import Fixeds
 import Games
 import Pictures
 import Reach
+import Sorts
 import States
 import TrigTables
 import Wads
@@ -1269,20 +1270,12 @@ positional fn draw_overlay(g: &Games.Game, v: &View, s: &Scene, o: Games.Overlay
 
 positional fn draw_things(g: &Games.Game, v: &View, s: &Scene, p: u32 in 0..4) {
   // From the furthest to the nearest, and of those as near as each other first the one that was seen first.
-  let done = stack([bool; seen_most])
-  for i in 0..s.thing_count {
-    var least = greatest(i32)
-    var best: u32 in 0..=seen_most = seen_most
-    for k in 0..s.thing_count {
-      if not done[k] and (s.things[k].scale < least or best == seen_most) {
-        least = s.things[k].scale
-        best = k
-      }
-    }
-    if best >= seen_most { break }
-    done[best] = true
-    draw_thing(&g, &v, &s, s.things[best])
-  }
+  Sorts.sort(
+    items = &s.things[0..s.thing_count],
+    scratch = stack([Seen; seen_most]),
+    less = (a, b) { a.scale < b.scale },
+  )
+  for i in 0..s.thing_count { draw_thing(&g, &v, &s, s.things[i]) }
   for i in 0..s.wall_count {
     let nth: u32 = wrap(s.wall_count - 1 - i)
     if nth >= walls_most { return }

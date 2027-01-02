@@ -12,6 +12,7 @@ import Lists
 import Readings
 import Supplies
 import Talks
+import Texts
 
 /// A coding CLI.
 export enum Cli: u8 { claude = 0 codex = 1 agy = 2 }
@@ -121,18 +122,16 @@ export positional fn fold_all(
   more: &Supplies.Supply,
   spare: &Arenas.Arena,
 ) -> u64 {
-  var from: u64 = 0
+  let lines = stack(Texts.Cursor(rest = bytes))
   let work = stack(Supplies.Supply)
-  while from < length(bytes) bound greatest(u32) {
-    let rest = bytes[from..]
-    let end: u64 = first_position(for c in rest where c == '\n') else { break }
+  while lines.rest != "" bound greatest(u32) {
+    let line = lines.read_until('\n') else { break }
     let mark = spare.mark()
     work.open(&spare.source)
-    fold(cli, &to, rest[0..end], &more, &work)
+    fold(cli, &to, line, &more, &work)
     spare.reset(mark)
-    from = sat(from + end + 1)
   }
-  return from
+  return sat(length(bytes) - length(lines.rest))
 }
 
 /// Begins the talk [t] with [cli].

@@ -190,10 +190,7 @@ positional fn branch(t: &GitRuns.Run, name: [u8], files: [File], from: &Memory.S
     x.put(&stack(GitIndexes.Entry(path = x.room.copy(one.path), id = id, mode = mode)))
   }
   let tree = GitTrees.write(&x, &t.r.store, &t.room, &why) else GitIds.Id()
-  let digits = GitIds.digits(tree, t.r.naming, stack([u8; GitIds.most_digits]))
-  let who = GitRuns.who
-  let text = t.room.joined(stack(["tree ", digits, "\nauthor ", who, "\ncommitter ", who, "\n\n", name, "\n"]))
-  let id = t.r.store.write(.commit, text, &why) else GitIds.Id()
+  let id = t.r.store.write(.commit, t.commit_text(tree, GitIds.Id(), name), &why) else GitIds.Id()
   let full = t.room.joined(stack(["refs/heads/", name]))
   t.refs.refresh()
   let is_done = t.refs.change(&t.r, GitRefs.Change(name = full, after = id), GitRuns.note("made"), &why)
@@ -229,7 +226,7 @@ positional fn has_leftovers(t: &GitRuns.Run) -> bool {
   for folder in stack(["disk/.git", "disk"]) {
     let _ = FileSystem.list(t.path(folder), &t.room, &all, stack(SystemErrors.Failure))
   }
-  return any(for it in all.used() { Texts.find(text = it.path, part = "puck-old-") != none })
+  return any(for it in all.used() { Texts.contains(text = it.path, part = "puck-old-") })
 }
 
 // Changes on the disk that nobody has added.
@@ -355,8 +352,8 @@ positional fn tampering(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
   c.undo(&w, &t.r, &why)
   w.let_go()
   t.holds("names what it could not bring back", any(for it in c.stuck.used() { it == "edit" }))
-  t.holds("and says so to who asked", Texts.find(text = why.what, part = "edit could not be brought back") != none)
-  t.holds("behind the reason", why.kind == .held and Texts.find(text = why.what, part = reason) != none)
+  t.holds("and says so to who asked", Texts.contains(text = why.what, part = "edit could not be brought back"))
+  t.holds("behind the reason", why.kind == .held and Texts.contains(text = why.what, part = reason))
   t.holds("what somebody wrote stays", t.text_of("disk/edit") == "somebody else's\n")
   t.holds("all else is back", t.text_of("disk/gone") == "of main\n" and not t.is_there("disk/new"))
   let aside = stack(Lists.List(FileSystem.Entry))
@@ -369,7 +366,7 @@ positional fn tampering(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
   let number = own.path[length(c.aside) + 1..] else ""
   let names = FileSystem.read(list, 1 << 16, &t.room, &disk) else ""
   let line = t.room.joined(stack([number, " edit\n"]))
-  t.holds("and a list says which one it is", number != "" and Texts.find(text = names, part = line) != none)
+  t.holds("and a list says which one it is", number != "" and Texts.contains(text = names, part = line))
   let _ = FileSystem.remove_all(c.aside, &t.room, &disk)
   t.put("disk/edit", "of main\n")
   why = GitTroubles.Trouble()
@@ -379,7 +376,7 @@ positional fn tampering(t: &GitRuns.Run, main: [File], from: &Memory.Source) {
   t.goes("a checkout before memory runs out", begins(&t, &short, &w, &from, &why), &why)
   t.put("disk/edit", "mine\n")
   short.room.mark_short()
-  let _ = GitTroubles.refuse(&why, .no_memory, "", "")
+  let _ = GitTroubles.no_memory(&why)
   short.undo(&w, &t.r, &why)
   w.let_go()
   t.holds("without memory the file is named", any(for it in short.stuck.used() { it == "edit" }))

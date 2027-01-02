@@ -5,7 +5,9 @@
 /// Each program has its formula in a function and in a loop over rows, or works on vectors. The model holds a formula
 /// as one whole number of a fraction that is known when it is drawn, and rounds the size of it once.
 module StepPrograms
+import Bits
 import Decisions
+import Integers
 import Lists
 import Supplies
 import WideNumbers
@@ -145,15 +147,16 @@ positional fn draw_name(p: &Program, kind: Kind) -> u32 {
   return named(&p, if kind == .fixed then p.drawn.below(3) else if kind == .unit then 3 + p.drawn.below(2) else 5)
 }
 
-positional fn bits_of(k: u32) -> u32 {
-  var n: u32 = 0
-  for i in 0..32u32 { if k >> i != 0 { n = i + 1 } }
-  return n
-}
-
 positional fn constant_node(kind: Kind, at: u32) -> Node {
   let one = constants[at] else Constant()
-  return Node(does = .constant, kind = kind, a = at, frac = one.frac, over = one.over, bits = bits_of(one.k))
+  return Node(
+    does = .constant,
+    kind = kind,
+    a = at,
+    frac = one.frac,
+    over = one.over,
+    bits = Bits.bit_length(x = one.k),
+  )
 }
 
 positional fn numbered(p: &Program, kind: Kind, is_small: bool) -> u32 {
@@ -171,7 +174,7 @@ positional fn shared_over(a: u32, b: u32) -> u32 {
 positional fn bits_in(one: Node, to: Node) -> u32 {
   return wrap(one.bits
       + (to.frac - one.frac)
-      + (if to.over == one.over then 0 else bits_of(to.over / max(one.over, 1))))
+      + (if to.over == one.over then 0 else Bits.bit_length(x = to.over / max(one.over, 1))))
 }
 
 // A node over two others, in steps that both are whole numbers of. Gives [a] back where it gets too large.
@@ -205,7 +208,7 @@ positional fn divided(p: &Program, a: u32, by: u32) -> u32 {
   let k = divisors[by] else { return a }
   // By 3 / 10 is 10 times as much over 3.
   let over = u64(one.over) * k.k
-  let bits: u32 = sat(one.bits + (if k.over == 1 then 0 else bits_of(k.over)))
+  let bits: u32 = sat(one.bits + (if k.over == 1 then 0 else Bits.bit_length(x = k.over)))
   if over >= 1 << 31 or bits > most_bits { return a }
   return put(
     &p,
@@ -476,8 +479,8 @@ positional fn over_name(p: &Program, kind: Kind, a: u32, by: u32) -> u32 {
 // for twice as much.
 positional fn fits_quotient(above: Node, below: Node, step: u32 in 0..=62) -> bool {
   let most = WideNumbers.words * 32 - 2
-  return above.bits + sat(below.frac + step - above.frac) + bits_of(below.over) <= most
-      and below.bits + sat(above.frac - (below.frac + step)) + bits_of(above.over) <= most
+  return above.bits + sat(below.frac + step - above.frac) + Bits.bit_length(x = below.over) <= most
+      and below.bits + sat(above.frac - (below.frac + step)) + Bits.bit_length(x = above.over) <= most
 }
 
 // The root of [all] as a [kind], or [all] where that gets too large.
@@ -968,10 +971,7 @@ positional fn round_to(p: &Program, frac: u32, over: u32, to: u32 in 0..=62, rou
   for i in 0..8 {
     let own = p.desk.to[i]
     let start = i * 32
-    let left: u32 = if down >= start + 32 then own
-        else if down <= start then 0
-        else own & wrap((1u32 << (down - start)) - 1)
-    if left != 0 { is_more = true }
+    if own & Bits.low_mask(count = min(sat(down - start), 32)) != 0 { is_more = true }
   }
   take(&p)
   p.desk.down(down, exact)
@@ -999,7 +999,7 @@ positional fn round_to(p: &Program, frac: u32, over: u32, to: u32 in 0..=62, rou
 positional fn stopped(p: &Program, kind: Kind) -> u64 {
   let least: u64 = if kind == .fixed then (1 << 63) + 1 else 1 << 63
   let most: u64 = (1 << 63) - 1
-  let own = u64(p.desk.to[0]) | (u64(p.desk.to[1]) << 32)
+  let own = Integers.u64_of(high = p.desk.to[1], low = p.desk.to[0])
   take(&p)
   spread(&p.desk.b, least)
   if p.desk.is_less(exact) { return least }
@@ -1168,7 +1168,7 @@ positional fn answer(p: &Program, whole: u32) -> u64? {
     if is_number then 0 else fraction_of(p.kind),
     if p.form == .under then .down else .nearest,
   )
-  if p.form == .low { return u64(p.desk.to[0]) | (u64(p.desk.to[1]) << 32) }
+  if p.form == .low { return Integers.u64_of(high = p.desk.to[1], low = p.desk.to[0]) }
   return stopped(&p, if is_number then .unit else p.kind)
 }
 
@@ -1213,7 +1213,7 @@ positional fn draw_raw(p: &Program, at: u32, mood: Mood) -> u64 {
     return if kind == .unit then (1 << 62) - 1 + near else (((k * k) << 16) + k + near % 2) & end
   }
   if q == 9 { return signed(&p, near * near + (if mood == .tiny then u64(p.drawn.below(24)) else 0)) }
-  let any = (u64(p.drawn.word()) << 32) | p.drawn.word()
+  let any = p.drawn.long_word()
   return signed(&p, (any & end) >> p.drawn.below(63))
 }
 

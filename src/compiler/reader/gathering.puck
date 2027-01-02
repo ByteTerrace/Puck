@@ -125,10 +125,7 @@ positional fn no_loop(c: &Writing.Writer, node: u32, one: u32) {
 export positional fn due(c: &Writing.Writer, way: Builtins.Way, want: u32) -> u32 {
   return match way {
     any, all { c.s.plain(.bool) }
-    sum, first, less, more {
-      let is = c.s.row(want).is
-      if is.form == .maybe then is.of else want
-    }
+    sum, first, less, more { c.s.inner_of(want) }
     else { 0 }
   }
 }
@@ -175,8 +172,7 @@ positional fn counted(
   if way == .count { return d.add(now, d.number(word, 1), word) }
   let at = d.subtract(i, from, d.type_of(i))
   if way == .position {
-    let is = c.s.row(want).is
-    let place = if is.form == .maybe then is.of else want
+    let place = c.s.inner_of(want)
     if place != 0 and not Operators.is_whole(&c, place) {
       Operators.mismatch(&c, Operators.value(&c, at, word), want, node)
       return nowhere
@@ -333,7 +329,7 @@ positional fn comes_to(
       let maybe = Typing.optional(&c.s, type)
       let all = stack(Lists.List(u32))
       d.room.push(&all, there)
-      for k in 0..length(d.atoms_of(type)) { d.room.push(&all, d.atom(result, sat(u32(k)))) }
+      d.push_atoms(result, 0, type, &all)
       return Operators.value(&c, d.make(maybe, all.used()), maybe)
     }
     sum, count {
@@ -413,7 +409,7 @@ export positional fn opens(c: &Writing.Writer, q: &Query, over: Turnings.Range) 
   if way == .less or way == .more or way == .first or way == .position { d.room.push(&carried, q.there) }
   // What its turns change besides goes along too, as how many words were drawn.
   for local in Turnings.assigned(&c, q.one) {
-    if not any(for had in carried.used() { had == local }) { d.room.push(&carried, local) }
+    d.room.push_new(&carried, local)
   }
   Turnings.each_opens(&c, over, q.parts, q.one, Turnings.Limit(), Turnings.Past(), carried.used(), &q.turns)
   return true

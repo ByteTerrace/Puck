@@ -6,11 +6,13 @@ import Cpu
 import Faults
 import Gates
 import Instants
+import Integers
 import Pages
 import StopWords
 import Texts
 import Timers
 import Utf16
+import Utf8
 import Uuids
 
 // The numbers of the Windows API, by the names that its headers give them.
@@ -395,8 +397,7 @@ export const too_long: u32 = 206
 // end within what [Bytes.borrow_c_string] takes, or is ill formed, or if [to] is too short.
 positional unsafe fn wide(text: ptr, to: &[u16]) -> ptr {
   let from = Bytes.borrow_c_string(p = text) else { return null }
-  let units = Utf16.from_utf8(text = from, to = &to) else { return null }
-  to[length(units)] = '\0' else { return null }
+  if Utf16.terminated(text = from, to = &to) == none { return null }
   return address(to)
 }
 
@@ -456,7 +457,7 @@ positional fn framed(whole: [u16], to: &[u16; path_room]) -> u32 in 0..=path_roo
 // Whether [framed] makes [made] of the path [whole], both of bytes below 128.
 fn is_framed(whole: [u8], made: [u8]) -> bool {
   let units = stack([u16; 64])
-  for i in 0..64 { units[i] = whole[i] else 0 }
+  Utf16.widen(text = whole, to = units)
   let to = stack([u16; path_room])
   let count = framed(units[0..min(length(whole), 64)], &to)
   return count == length(made) + 1 and all(for i in 0..length(made) { (to[i] else 0) == made[i] })
@@ -520,7 +521,7 @@ export fn show(text: [u8]) -> bool {
   while length(rest) > 0 bound greatest(u32) {
     // A part ends where a character does. Bytes that are no UTF-8 end the text.
     var count = min(length(rest), console_part)
-    while count > 1 and count < length(rest) bound 4 { if rest[count] & 0xC0 != 0x80 { break } count -= 1 }
+    while count > 1 and count < length(rest) bound 4 { if not Utf8.is_tail(rest[count]) { break } count -= 1 }
     let part = Utf16.from_utf8(text = rest[0..count], to = &units) else { break }
     let _ = unsafe {
       WriteConsoleW(
@@ -732,33 +733,36 @@ export fn file_size(file: u64) -> u64? {
   return unsafe { if GetFileSizeEx(handle = ptr(file), size = size) == 0 then none else load(u64, size) }
 }
 
+// Writes what WIN32_FILE_ATTRIBUTE_DATA says of the file or folder at [path] to [told]. Returns `false` if there is
+// none.
+positional unsafe fn attribute_data(path: ptr, told: ptr) -> bool {
+  let name = stack([u16; path_room])
+  return path_units(path, name) != 0
+      and GetFileAttributesExW(path = address(name), level = get_file_ex_info_standard, information = told) != 0
+}
+
+// The number of 64 bits whose halves stand at [high_at] and [low_at] of [told].
+positional unsafe fn halves(told: ptr, high_at: u64, low_at: u64) -> u64 {
+  return Integers.u64_of(high = load(u32, told + high_at), low = load(u32, told + low_at))
+}
+
 /// Returns when the file at [path] was written or [mark]ed last, in seconds since the Unix epoch, or `none` if there is
 /// none.
 export unsafe fn marked(path: ptr) -> u64? {
-  let name = stack([u16; path_room])
-  if path_units(path, name) == 0 { return none }
   let told = stack(attribute_data_bytes)
-  if GetFileAttributesExW(path = address(name), level = get_file_ex_info_standard, information = told) == 0 {
-    return none
-  }
-  // The time of the last write, in two halves.
-  let time = (u64(load(u32, told + write_time_high_at)) << 32) | u64(load(u32, told + write_time_low_at))
-  return sat(time - unix_epoch_filetime) / filetime_per_second
+  if not attribute_data(path, told) { return none }
+  let written = halves(told, write_time_high_at, write_time_low_at)
+  return sat(written - unix_epoch_filetime) / filetime_per_second
 }
 
 /// Tells the versions of the file or folder at [path] apart: when it was written last, in the finest steps that the
 /// system has, and in the low 64 bits its size. It is `none` if there is none.
 export unsafe fn version(path: ptr) -> u128? {
-  let name = stack([u16; path_room])
-  if path_units(path, name) == 0 { return none }
   let told = stack(attribute_data_bytes)
-  if GetFileAttributesExW(path = address(name), level = get_file_ex_info_standard, information = told) == 0 {
-    return none
-  }
-  // The halves of the time and of the size, the high one of the size first.
-  let time = (u64(load(u32, told + write_time_high_at)) << 32) | u64(load(u32, told + write_time_low_at))
-  let bytes = (u64(load(u32, told + size_high_at)) << 32) | u64(load(u32, told + size_low_at))
-  return (u128(time) << 64) | u128(bytes)
+  if not attribute_data(path, told) { return none }
+  // The high half of the time stands behind its low one, and that of the size in front of it.
+  let written = halves(told, write_time_high_at, write_time_low_at)
+  return Integers.u128_of(high = written, low = halves(told, size_high_at, size_low_at))
 }
 
 /// Has the file at [path] count as written now. Its bytes stay.
@@ -1147,14 +1151,19 @@ fn begin_network() -> bool {
   return true
 }
 
+// Has no call on the socket [s] wait. Returns `false` if Windows does not take that.
+unsafe fn never_waits(s: u64) -> bool {
+  let yes = stack(8)
+  store(u32, yes, 1)
+  return ioctlsocket(s = s, command = fionbio, value = yes) == 0
+}
+
 /// Opens a TCP socket whose calls never wait. Returns `0` on failure.
 export fn open_socket() -> u64 {
   if not begin_network() { return 0 }
   let s = unsafe { socket(family = af_inet, kind = sock_stream, protocol = ipproto_tcp) }
   if s == greatest(u64) { return 0 }
-  let yes = unsafe { stack(8) }
-  unsafe { store(u32, yes, 1) }
-  if unsafe { ioctlsocket(s = s, command = fionbio, value = yes) == 0 } { return s }
+  if unsafe { never_waits(s = s) } { return s }
   unsafe { closesocket(s = s) }
   return 0
 }
@@ -1229,12 +1238,7 @@ export unsafe fn open_datagrams(at: ptr) -> u64 {
   if not begin_network() { return 0 }
   let s = socket(family = af_inet, kind = sock_dgram, protocol = ipproto_udp)
   if s == greatest(u64) { return 0 }
-  let yes = stack(8)
-  store(u32, yes, 1)
-  if ioctlsocket(s = s, command = fionbio, value = yes) == 0
-      and bind(s = s, address = at, length = sockaddr_in_bytes) == 0 {
-    return s
-  }
+  if never_waits(s = s) and bind(s = s, address = at, length = sockaddr_in_bytes) == 0 { return s }
   closesocket(s = s)
   return 0
 }
@@ -1296,9 +1300,7 @@ export unsafe fn listen(at: ptr) -> u64 {
 export fn accept(s: u64) -> u64 {
   let one = unsafe { winsock_accept(s = s, address = null, length = null) }
   if one == greatest(u64) { return 0 }
-  let yes = unsafe { stack(8) }
-  unsafe { store(u32, yes, 1) }
-  if unsafe { ioctlsocket(s = one, command = fionbio, value = yes) == 0 } { return one }
+  if unsafe { never_waits(s = one) } { return one }
   unsafe { closesocket(s = one) }
   return 0
 }
@@ -1513,7 +1515,7 @@ export unsafe fn wait_u32(at: ptr, expected: u32, timeout: u64) -> Waited {
   let compare = stack(8)
   store(u32, compare, expected)
   let milliseconds: u32 = if timeout == greatest(u64) then infinite
-      else u32(min(sat(timeout + 999999) / 1000000, infinite - 1))
+      else u32(min(Integers.ceil_divide(a = timeout, b = 1000000), infinite - 1))
   return if WaitOnAddress(at = at, compare = compare, size = 4, milliseconds = milliseconds) != 0
       or GetLastError() != error_timeout then .woken
       else .late
@@ -1765,13 +1767,19 @@ export unsafe fn set_variable(name: ptr, value: ptr) -> bool {
   return key != null and text != null and SetEnvironmentVariableW(name = key, value = text) != 0
 }
 
-/// Asks a process that has called [listen_quit] for what Ctrl+C asks of it. Returns `false` if it does not listen.
-export fn ask_end(process: u32) -> bool {
+// Writes to [to] the name of the event by which the process with the number [process] is asked to end ([ask_end]), and
+// returns its address.
+positional unsafe fn quit_name(process: u32, to: &[u16]) -> ptr {
   let name = stack(Texts.Writer(to = stack([u8; 64])))
   name.write(quit_event)
   name.write_number(process)
+  return wide(address(name.to), &to)
+}
+
+/// Asks a process that has called [listen_quit] for what Ctrl+C asks of it. Returns `false` if it does not listen.
+export fn ask_end(process: u32) -> bool {
   let event = unsafe {
-    OpenEventW(access = event_modify_state, inherit = 0, name = wide(address(name.to), stack([u16; 64])))
+    OpenEventW(access = event_modify_state, inherit = 0, name = quit_name(process, stack([u16; 64])))
   }
   if unsafe { event == null } { return false }
   let asked = unsafe { SetEvent(event = event) != 0 }
@@ -1887,18 +1895,30 @@ struct Shared { threads: u64 relation: u32 more: [u64; 2] }
 
 // The most rows that one core has: itself, three caches, a node and a socket.
 const rows_per_thread = 6
+// Windows gives at most 64 threads here, those of one group, and each can have a core of its own.
+const shared_rows = maximum_proc_per_group * rows_per_thread
+
+// Has Windows write to [rows] what the threads of this group share, and returns the rows that it wrote, or `none` where
+// it does not say.
+positional fn shared_by(rows: &[Shared; shared_rows]) -> [Shared]? {
+  let bytes = unsafe { stack(4) }
+  unsafe { store(u32, bytes, u32(shared_rows * size(Shared))) }
+  if unsafe { GetLogicalProcessorInformation(rows = address(rows), size = bytes) == 0 } { return none }
+  return unsafe { rows[0..load(u32, bytes) / u32(size(Shared))] } else none
+}
+
+// The hardware threads that this process may use, a bit for each, or none where Windows does not say.
+fn own_threads() -> u64 {
+  let masks = unsafe { stack(16) }
+  let _ = unsafe { GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8) }
+  return unsafe { load(u64, masks) }
+}
 
 /// Returns the cores that this process may use, at least 1. Threads of one core count once.
 export fn cores() -> u32 in 1.. {
-  let masks = unsafe { stack(16) }
-  let _ = unsafe { GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8) }
-  let own = unsafe { load(u64, masks) }
-  // Windows gives at most 64 threads here, those of one group: each has a core, three caches, a node and a socket.
-  let rows = stack([Shared; maximum_proc_per_group * rows_per_thread])
-  let bytes = unsafe { stack(4) }
-  unsafe { store(u32, bytes, u32(size(rows))) }
-  if unsafe { GetLogicalProcessorInformation(rows = address(rows), size = bytes) == 0 } { return max(popcount(own), 1) }
-  let used = unsafe { rows[0..load(u32, bytes) / u32(size(Shared))] } else { return max(popcount(own), 1) }
+  let own = own_threads()
+  let rows = stack([Shared; shared_rows])
+  let used = shared_by(rows) else { return max(popcount(own), 1) }
   return max(
     count(for i in 0..length(used) where used[i].relation == relation_processor_core and used[i].threads & own != 0),
     1,
@@ -1906,23 +1926,13 @@ export fn cores() -> u32 in 1.. {
 }
 
 /// Returns the hardware threads that this process may use, at least 1: two for each core of most processors.
-export fn threads() -> u32 in 1.. {
-  let masks = unsafe { stack(16) }
-  let _ = unsafe { GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8) }
-  return unsafe { max(popcount(load(u64, masks)), 1) }
-}
+export fn threads() -> u32 in 1.. { return max(popcount(own_threads()), 1) }
 
 /// Returns the first hardware thread of the core of [thread], or [thread] where Windows does not say.
 export fn first_beside(thread: u32) -> u32 {
-  let rows = stack([Shared; maximum_proc_per_group * rows_per_thread])
-  let bytes = unsafe { stack(4) }
-  unsafe { store(u32, bytes, u32(size(rows))) }
-  if unsafe {
-    thread >= maximum_proc_per_group or GetLogicalProcessorInformation(rows = address(rows), size = bytes) == 0
-  } {
-    return thread
-  }
-  let used = unsafe { rows[0..load(u32, bytes) / u32(size(Shared))] } else { return thread }
+  if thread >= maximum_proc_per_group { return thread }
+  let rows = stack([Shared; shared_rows])
+  let used = shared_by(rows) else { return thread }
   for i in 0..length(used) {
     if used[i].relation == relation_processor_core and (used[i].threads >> thread) & 1 == 1 {
       return u32(tzcnt(used[i].threads))
@@ -1944,7 +1954,7 @@ export fn thread_id() -> u64 { return unsafe { GetCurrentThreadId() } }
 /// the others.
 export fn name_thread(name: [u8]) {
   let units = stack([u16; thread_name_bytes + 1])
-  for i in 0..thread_name_bytes { units[i] = name[i] else 0 }
+  Utf16.widen(text = name, to = units)
   let _ = unsafe { SetThreadDescription(thread = GetCurrentThread(), name = address(units)) }
 }
 
@@ -1952,9 +1962,7 @@ export fn name_thread(name: [u8]) {
 /// one that this process may not use. Returns the least and the highest that the machine has, with those that it may
 /// not use. All are 1 where Windows tells no kinds of cores.
 export fn rank(to: &[u32]) -> Ranks {
-  let masks = unsafe { stack(16) }
-  let _ = unsafe { GetProcessAffinityMask(process = GetCurrentProcess(), own = masks, all = masks + 8) }
-  let own = unsafe { load(u64, masks) }
+  let own = own_threads()
   for thread in 0..length(to) {
     to[thread] = if thread < maximum_proc_per_group then u32((own >> (thread & (maximum_proc_per_group - 1))) & 1)
         else 0
@@ -2301,11 +2309,8 @@ export fn listen_quit() -> [u8] {
   if unsafe { atomic_exchange(u32, address(Quit(address(quitting)).listens), 1) != 0 } { return "" }
   let console = unsafe { SetConsoleCtrlHandler(handler = address(console_quit), add = 1) != 0 }
   let faults = hear_faults()
-  let name = stack(Texts.Writer(to = stack([u8; 64])))
-  name.write(quit_event)
-  unsafe { name.write_number(GetCurrentProcessId()) }
   let event = unsafe {
-    CreateEventW(security = null, manual = 1, initial = 0, name = wide(address(name.to), stack([u16; 64])))
+    CreateEventW(security = null, manual = 1, initial = 0, name = quit_name(GetCurrentProcessId(), stack([u16; 64])))
   }
   if unsafe { event != null } {
     let _ = unsafe { thread(start = address(watch_quit), given = event, stack = watcher_stack) }

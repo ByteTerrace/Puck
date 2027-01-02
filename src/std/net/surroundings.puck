@@ -315,6 +315,18 @@ export fn read_file(file: u64, place: u64, to: &[u8]) -> u64? {
   return unsafe { told(moves(at = f, file = file, place = place, bytes = address(to), count = length(to)), length(to)) }
 }
 
+/// Reads into [to] from the byte [place] of [file] on until [to] is full, the file ends or a read fails, and returns
+/// how many bytes came. After a read that failed, [why_not] has the number of the error.
+export fn read_fully(file: u64, place: u64, to: &[u8]) -> u64 where result <= length(to) {
+  var count: u64 = 0
+  while count < length(to) bound greatest(u32) {
+    let got = read_file(file = file, place = sat(place + count), to = &to[count..]) else 0
+    if got == 0 { break }
+    count = min(sat(count + got), length(to))
+  }
+  return count
+}
+
 /// Writes all of [bytes] to the byte [place] of [file] on. Several threads can write at once.
 export fn write_file(file: u64, place: u64, bytes: [u8]) -> bool {
   let f = unsafe { own(.file_write) }
@@ -323,11 +335,14 @@ export fn write_file(file: u64, place: u64, bytes: [u8]) -> bool {
   }
 }
 
-/// Closes [file].
-export positional fn close_file(file: u64) {
-  let f = unsafe { own(.file_close) }
-  if unsafe { f != null and file != 0 } { unsafe { closes(at = f, number = file) } }
+// Has the system close [number] by what does [task], which 0 never needs.
+positional fn let_go(task: Task, number: u64) {
+  let f = unsafe { own(task) }
+  if unsafe { f != null and number != 0 } { unsafe { closes(at = f, number = number) } }
 }
+
+/// Closes [file].
+export positional fn close_file(file: u64) { let_go(.file_close, file) }
 
 /// How long a file that was kept lasts.
 export enum Lasts: u32 {
@@ -434,10 +449,7 @@ export positional fn is_calm(link: u64) -> bool {
 }
 
 /// Ends [link], or a door of [listen].
-export positional fn hang_up(link: u64) {
-  let f = unsafe { own(.hang_up) }
-  if unsafe { f != null and link != 0 } { unsafe { closes(at = f, number = link) } }
-}
+export positional fn hang_up(link: u64) { let_go(.hang_up, link) }
 
 /// Opens a door at 127.0.0.1 that [accept] waits at. For [port] 0 the system chooses one. Writes the port to [got].
 export positional fn listen(port: u32, got: &[u32; 1]) -> u64 {
@@ -533,25 +545,21 @@ export positional fn fetch(head: [u8], body: [u8], patience: u32, all: Durations
   }
 }
 
-/// Waits for the answer, and writes the status and a line for each header to [to]. Returns `none` if there is none.
-export positional fn fetched(number: u64, to: &[u8]) -> u64? {
-  let f = unsafe { own(.fetched) }
+// Reads what the request [number] has by what does [task].
+positional fn fetched_by(task: Task, number: u64, to: &[u8]) -> u64? {
+  let f = unsafe { own(task) }
   if unsafe { f == null } { return none }
   return unsafe { told(reads_fetched(at = f, number = number, to = address(to), room = length(to)), length(to)) }
 }
+
+/// Waits for the answer, and writes the status and a line for each header to [to]. Returns `none` if there is none.
+export positional fn fetched(number: u64, to: &[u8]) -> u64? { return fetched_by(.fetched, number, to) }
 
 /// Reads what is next of the body, 0 at the end, or `none` if it broke off.
-export positional fn fetch_read(number: u64, to: &[u8]) -> u64? {
-  let f = unsafe { own(.fetch_read) }
-  if unsafe { f == null } { return none }
-  return unsafe { told(reads_fetched(at = f, number = number, to = address(to), room = length(to)), length(to)) }
-}
+export positional fn fetch_read(number: u64, to: &[u8]) -> u64? { return fetched_by(.fetch_read, number, to) }
 
 /// Lets go of the answer, or ends the request if it is still under way.
-export positional fn fetch_end(number: u64) {
-  let f = unsafe { own(.fetch_end) }
-  if unsafe { f != null and number != 0 } { unsafe { closes(at = f, number = number) } }
-}
+export positional fn fetch_end(number: u64) { let_go(.fetch_end, number) }
 
 // ---- Ciphers, and sealed for one user
 

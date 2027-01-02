@@ -6,10 +6,10 @@
 /// right before a view and right behind it, where nothing may see it, and the answer takes in the whole buffer, so that
 /// a byte written beside the view shows.
 module RowPrograms
+import Bits
 import Decisions
 import Lists
 import Supplies
-import Texts
 
 // What a function does. `a` is the view that it is about, `b` another one, which can lie in the same buffer.
 export enum Does: u8 {
@@ -576,24 +576,18 @@ export struct Program {
 // ---- Numbers. Each lies in 64 bits, with its sign carried on if it has one.
 
 positional fn cut(p: &Program, a: u64) -> u64 {
-  let away = 64 - max(p.bits, 1)
-  return if p.signed then wrap(u64(wrap(i64(a << away)) >> away)) else (a << away) >> away
+  let count = max(p.bits, 1)
+  return if p.signed then wrap(u64(Bits.signed(a, count))) else a & Bits.low_mask(count = count)
 }
 positional fn rank(p: &Program, a: u64) -> u64 { return if p.signed then a ^ (1 << 63) else a }
 positional fn is_less(p: &Program, a: u64, b: u64) -> bool { return rank(&p, a) < rank(&p, b) }
 positional fn lowest(p: &Program) -> u64 { return if p.signed then cut(&p, 1 << (max(p.bits, 1) - 1)) else 0 }
 positional fn highest(p: &Program) -> u64 {
-  return if p.signed then (greatest(u64) >> 1) >> (64 - max(p.bits, 1)) else cut(&p, greatest(u64))
+  return Bits.low_mask(count = max(p.bits, 1) - (if p.signed then 1 else 0))
 }
 
 positional fn put_number(p: &Program, to: &Lists.List(u8), a: u64) {
-  let digits = stack([u8; Texts.longest_number])
-  if p.signed and a >> 63 == 1 {
-    p.room.push_all(&to, "-")
-    p.room.push_all(&to, Texts.decimal(wrap(0 - a), digits))
-  } else {
-    p.room.push_all(&to, Texts.decimal(a, digits))
-  }
+  if p.signed { p.room.push_number(&to, wrap(i64(a))) } else { p.room.push_number(&to, a) }
 }
 
 positional fn draw_number(p: &Program) -> u64 {
@@ -604,8 +598,7 @@ positional fn draw_number(p: &Program) -> u64 {
   if q == 4 { return cut(&p, greatest(u64)) }
   if q < 7 { return cut(&p, 1 << p.drawn.below(clamp(p.bits, 1, 64))) }
   if q < 9 { return u64(p.drawn.below(100)) }
-  let high = p.drawn.word()
-  return cut(&p, (u64(high) << 32) | u64(p.drawn.word()))
+  return cut(&p, p.drawn.long_word())
 }
 
 positional fn put_type(p: &Program, to: &Lists.List(u8)) {

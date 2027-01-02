@@ -243,13 +243,13 @@ example {
   let unrun = stack(Lists.List(u8))
   parts_of(&m, "h", Asked(names = marks), files, &own, &unrun) == 1
   (own.used()[0] else Shell.Path()).text == "h/worlds/marks/night.replay"
-  Texts.find(text = unrun.used(), part = "marks: a save that other code goes on from") != none
-  Texts.find(text = unrun.used(), part = "marks: no replay") == none
+  Texts.contains(text = unrun.used(), part = "marks: a save that other code goes on from")
+  not Texts.contains(text = unrun.used(), part = "marks: no replay")
   let other: [Shell.Path] = [Shell.Path(text = "wolf")]
   let nothing = stack(Lists.List(Shell.Path))
   let why = stack(Lists.List(u8))
   parts_of(&m, "h", Asked(names = other), files, &nothing, &why) == 0
-  Texts.find(text = why.used(), part = "wolf: no replay lies beside it") != none
+  Texts.contains(text = why.used(), part = "wolf: no replay lies beside it")
   let stroll: [Shell.Path] = [Shell.Path(text = "stroll")]
   let its = stack(Lists.List(Shell.Path))
   parts_of(&m, "h", Asked(names = stroll), files, &its, &why) == 4
@@ -601,9 +601,9 @@ positional fn same_after_edits(m: &Shell.Shell, wrong: &Wrongs.Wrong, out: [u8])
   Shell.make_folders(path)
   let _ = m.mark_made(folder)
   let hot = m.room.joined([folder, "/hot"])
-  let buffer = replaced(&m, sounding, "2048", "3072")
-  let depth = replaced(&m, buffer, "depth 4", "depth 8")
-  let binding = replaced(&m, depth, "Deep()", "Shoal()")
+  let buffer = m.room.replaced(sounding, "2048", "3072")
+  let depth = m.room.replaced(buffer, "depth 4", "depth 8")
+  let binding = m.room.replaced(depth, "Deep()", "Shoal()")
   let versions: [[u8]] = [sounding, buffer, depth, binding]
   var last: [u8] = ""
   for k in 0..length(versions) {
@@ -699,7 +699,7 @@ positional fn same_refusals(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], o
       let path = m.room.joined([home, "/explain/", code, ".puck"])
       let folder = m.room.joined([out, "/refused"])
       let ended = Apart.run_puckc(&m, ["compose", path, "--platform", system.word, "--out", folder], said)
-      let is_told = Texts.find(text = m.read(said) else "", part = m.room.joined([": error ", code, ": "])) != none
+      let is_told = Texts.contains(text = m.read(said) else "", part = m.room.joined([": error ", code, ": "]))
       if ended == 1 and is_told { continue }
       is_good = wrong.add(&m, ["explain/", code, ".puck is not refused for ", system.word, " as `", code, "`\n"])
     }
@@ -1078,10 +1078,10 @@ positional fn made_with(m: &Shell.Shell, out: [u8], name: [u8], files: [Text], e
   var is_changed = edit.was == ""
   for file in files {
     // No text has this byte.
-    let aside = if edit.swaps then replaced(&m, file.bytes, edit.now, "\0") else file.bytes
-    let once = replaced(&m, aside, edit.was, edit.now)
-    let whole = if edit.swaps then replaced(&m, once, "\0", edit.was) else once
-    let bytes = replaced(&m, whole, edit.next, edit.last)
+    let aside = if edit.swaps then m.room.replaced(file.bytes, edit.now, "\0") else file.bytes
+    let once = m.room.replaced(aside, edit.was, edit.now)
+    let whole = if edit.swaps then m.room.replaced(once, "\0", edit.was) else once
+    let bytes = m.room.replaced(whole, edit.next, edit.last)
     if bytes != file.bytes { is_changed = true }
     let path = m.room.joined([folder, file.path])
     Shell.make_folders(path)
@@ -1091,21 +1091,6 @@ positional fn made_with(m: &Shell.Shell, out: [u8], name: [u8], files: [Text], e
   let ended = Apart.run_puckc(&m, words, m.room.joined([out, "/said.txt"]))
   if ended != 0 or not is_changed { return Made() }
   return Made(plan = m.read(m.room.joined([plans, "/w/", name])) else "", rules = rules_in(&m, plans, name))
-}
-
-// [text] with [other] wherever [part] stands in it.
-positional fn replaced(m: &Shell.Shell, text: [u8], part: [u8], other: [u8]) -> [u8] {
-  if part == "" { return text }
-  let made = stack(Lists.List(u8))
-  var rest = text
-  while true bound greatest(u32) {
-    let at = Texts.find(text = rest, part = part) else { break }
-    m.room.push_all(&made, rest[0..at])
-    m.room.push_all(&made, other)
-    rest = rest[at + length(part)..]
-  }
-  m.room.push_all(&made, rest)
-  return made.used()
 }
 
 // ---- The ticks
@@ -1202,7 +1187,7 @@ positional fn replay_each(m: &Shell.Shell, store: [u8], from: [u8], recorded: [S
   let lines = stack(Texts.Cursor(rest = m.read(said) else ""))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
-    if Texts.find(text = line, part = " chain ") != none { m.room.push(&all, Shell.Path(text = line)) }
+    if Texts.contains(text = line, part = " chain ") { m.room.push(&all, Shell.Path(text = line)) }
   }
   m.sort_paths(&all.used())
   let text = stack(Lists.List(u8))
@@ -1234,7 +1219,7 @@ positional fn line_apart(text: [u8], other: [u8]) -> [u8] {
   let lines = stack(Texts.Cursor(rest = text))
   while length(lines.rest) > 0 bound greatest(u32) {
     let line = lines.read_part('\n')
-    if Texts.find(text = other, part = line) == none { return line }
+    if not Texts.contains(text = other, part = line) { return line }
   }
   return "a world is missing"
 }
@@ -1296,7 +1281,7 @@ positional fn lacks_room(m: &Shell.Shell, store: [u8]) -> bool {
   let lines = stack(Texts.Cursor(rest = Saves.records_of(&m, store)))
   while length(lines.rest) > 0 bound greatest(u32) {
     let record = RunRecords.read_logged(lines.read_part('\n')) else { continue }
-    if record.kind == .unrecorded and Texts.find(text = record.why, part = "has no room for a replay") != none {
+    if record.kind == .unrecorded and Texts.contains(text = record.why, part = "has no room for a replay") {
       return true
     }
   }
@@ -1360,7 +1345,7 @@ positional fn cut_off(m: &Shell.Shell, tape: [u8], last: u64) -> [u8] {
     // `60+8000` is a time within the tick 60.
     let when = Texts.nth_part(words.read_part(' '), '+', 0)
     if let tick = Texts.parse_u64(text = when) {
-      while Texts.starts_with(text = words.rest, front = " ") bound greatest(u32) { let _ = words.read_part(' ') }
+      words.rest = Texts.trimmed_start_where(words.rest, (c) { c == ' ' })
       let act = Texts.nth_part(words.rest, ' ', 0)
       if tick > last or act == "holds" or act == "end" { continue }
     }
@@ -1514,7 +1499,7 @@ positional fn copied(m: &Shell.Shell, folder: [u8], to: [u8]) -> Text {
     let path = m.room.joined([to, "/", Paths.name_of(one.text)])
     Shell.make_folders(path)
     if not m.write(path, bytes, false) { return Text() }
-    if Texts.find(text = bytes, part = "\ntick {\n") == none { continue }
+    if not Texts.contains(text = bytes, part = "\ntick {\n") { continue }
     found = Text(path = path, bytes = bytes)
   }
   return found
@@ -1635,10 +1620,10 @@ positional fn wakes(m: &Shell.Shell, wrong: &Wrongs.Wrong, home: [u8], out: [u8]
   if not m.write(path, changed, false) { return wrong.add(&m, ["cannot write `", path, "`\n"]) }
   let goes_on = begun and run_to(&m, folder, own, forms[0], ticks, [])
   let log = m.read(m.room.joined([store_in(&m, own), "/log.txt"])) else ""
-  if not goes_on or Texts.find(text = log, part = ": resumes after tick ") == none {
+  if not goes_on or not Texts.contains(text = log, part = ": resumes after tick ") {
     return wrong.add(&m, [asleep, " does not go on after an edit between two runs\n"])
   }
-  if Texts.find(text = log, part = " refused prepare ") != none {
+  if Texts.contains(text = log, part = " refused prepare ") {
     return wrong.add(&m, [asleep, " has worlds that do not take an edit over when a question wakes them\n"])
   }
   tell(&m, ["the worlds of ", asleep, " that a question wakes take over an edit between two runs\n"])

@@ -11,6 +11,7 @@ module Grounds
 import Abodes
 import Growable
 import Indexes
+import Integers
 import Lists
 import Memory
 import SetPools
@@ -82,7 +83,7 @@ export positional fn known(g: &Grounds, of: Abodes.Abode) -> u32? {
 }
 
 positional fn of_memory(of: Abodes.Abode, seed: u64) -> u64 {
-  let words: u64x4 = ((u64(of.turn) << 32) | u8(of.kind), of.root, of.nth, of.way)
+  let words: u64x4 = (Integers.u64_of(high = of.turn, low = u8(of.kind)), of.root, of.nth, of.way)
   return hash(words, seed)
 }
 
@@ -231,7 +232,7 @@ positional fn shape_at(g: &Grounds, parent: u32, step: u32) -> u32 {
   let all: [Shape] = g.shapes.used()
   let found: u32? = Growable.find_or_insert(
     into = &g.shape_index,
-    hash = (seed) { hash((u64(parent) << 32) | one, seed) },
+    hash = (seed) { hash(Integers.u64_of(high = parent, low = one), seed) },
     number = next,
     same = (n) {
       let had = all[n] else Shape()

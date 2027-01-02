@@ -1,5 +1,5 @@
-/// Bit masks and bit permutations for Morton keys, prefix spans, and unsigned integers. Bit 0 is the least significant
-/// bit.
+/// Bit masks, walks over set bits and bit permutations for Morton keys, prefix spans, and unsigned integers. Bit 0 is
+/// the least significant bit.
 module Bits
 
 const word: u32 = bits(u64)
@@ -14,10 +14,10 @@ const levels: u32 = tzcnt(word)  // Blocks of 2^0 to 2^5 bits are shorter than a
 
 // For a block of b = 2^k bits, adding the mask to itself shifted left by b fills every bit.
 // Thus mask × (2^b + 1) = 2^64 − 1, which gives the mask by division.
-const halves: [u64; levels] = [for k in 0..levels { ones / ((1 << (1 << k)) | 1) }]
+const alternating: [u64; levels] = [for k in 0..levels { ones / ((1 << (1 << k)) | 1) }]
 
 /// Returns a mask selecting every other block of `2^block_log2` bits, starting at bit 0. The blocks have 1 to 32 bits.
-export fn alternating_mask(block_log2: u32 in 0..levels) -> u64 { return halves[block_log2] }
+export fn alternating_mask(block_log2: u32 in 0..levels) -> u64 { return alternating[block_log2] }
 
 property(block_log2: u32 in 0..levels, i: u32 in 0..word) {
   ((alternating_mask(block_log2 = block_log2) >> i) & 1 == 1) == ((i >> block_log2) % 2 == 0)
@@ -253,26 +253,134 @@ identity(x: T) {
   is_power_of_two(x = ceil_power_of_two(x = x)) == (ceil_power_of_two(x = x) != 0)
 }
 
+/// Returns the greatest power of two that is at most [x], or 0 if [x] is 0. [ceil_power_of_two] goes the other way.
+export fn floor_power_of_two(x: T) -> T where T in unsigned {
+  if x == 0 { return 0 }
+  return T(1) << (bits(T) - 1 - lzcnt(x))
+}
+
+property(x: T) {
+  let p = floor_power_of_two(x = x)
+  if x == 0 then p == 0 else popcount(p) == 1 and p <= x and x - p < p
+}
+
+identity(x: T) { floor_power_of_two(x = x) => x when x & wrap(x - 1) == 0 }
+
+/// Returns whether the set bits of [x] are its lowest ones, as [low_mask] makes them: 0 and the word with all bits set
+/// are such masks.
+export fn is_low_mask(x: T) -> bool where T in unsigned { return x & wrap(x + 1) == 0 }
+
+property(x: T) { is_low_mask(x = x) == (x == low_mask(count = bit_length(x = x))) }
+
+example {
+  is_low_mask(x = 0u32) and is_low_mask(x = 7u8) and is_low_mask(x = greatest(u256))
+  not is_low_mask(x = 6u64) and not is_low_mask(x = 1u64 << 63)
+}
+
+/// Returns a word with the lower 16 bits of [low] in its lower half and those of [high] in its upper half. The other
+/// bits of both are left out, so a number with a sign goes in as `wrap` makes a `u32` of it.
+export fn halves(low: u32, high: u32) -> u32 { return (low & 0xFFFF) | wrap(high << 16) }
+
+property(low: u32, high: u32) {
+  let both = halves(low = low, high = high)
+  both & 0xFFFF == low & 0xFFFF and both >> 16 == high & 0xFFFF
+}
+
+example { halves(low = 0x00010002, high = 0x00030004) == 0x00040002 }
+
 // Bit-by-bit reference for [reverse].
-positional fn backwards(x: u64) -> u64 {
-  var all: u64 = 0
-  for i in 0..word { all = (all << 1) | ((x >> i) & 1) }
+positional fn backwards(x: T) -> T where T in u8, u16, u32, u64 {
+  var all: T = 0
+  for i in 0..bits(T) { all = wrap(all << 1) | ((x >> i) & 1) }
   return all
 }
 
-/// Reverses the 64 bits of [x], swapping bit 0 with bit 63.
-export fn reverse(x: u64) -> u64 {
+/// Turns the bits of [x] around: bit 0 changes places with the highest bit of its type. The time is the same for every
+/// content, and [x] may be a secret of 64 bits. The type of [x] says how many bits there are, so a narrower number that
+/// is held in a wider one goes to [reverse_low].
+export fn reverse(x: T) -> T where T in u8, u16, u32, u64, secret u64 {
   // Swapping adjacent blocks of 1, 2 and 4 bits reverses each byte, and `bswap` then reverses the order of the bytes.
   var v = x
   for i in 0..tzcnt(bits(u8)) {
-    let m = alternating_mask(block_log2 = i)
+    let m: T = wrap(T(alternating_mask(block_log2 = i)))
     let n = 1 << i
     v = ((v & m) << n) | ((v >> n) & m)
   }
-  return bswap(v)
+  // `bswap` takes no single byte. The bytes of a narrower number end up at the top of the word.
+  if bits(T) == 8 { return v }
+  return wrap(T(bswap(u64(v)) >> (bits(u64) - bits(T))))
 }
 
 identity(x: u64) { reverse(x = reverse(x = x)) => x via backwards(x) }
+
+// Every byte, and any number of each wider type.
+property(byte: u8, short: u16, long: u32) {
+  reverse(x = byte) == backwards(byte)
+  reverse(x = short) == backwards(short)
+  reverse(x = long) == backwards(long)
+}
+
+// A secret comes out as a public number does.
+property(x: u64) {
+  let hidden: secret u64 = x
+  reveal(reverse(x = hidden)) == reverse(x = x)
+}
+
+example {
+  reverse(x = 1u8) == 0x80 and reverse(x = 1u16) == 0x8000 and reverse(x = 1u32) == 0x80000000
+  reverse(x = 1u64) == 1 << 63 and reverse(x = 0x1234u16) == 0x2C48
+}
+
+// The rows of a picture from right to left, and a word.
+workload tile(row: u8) { reverse(x = row) }
+workload whole(x: u64) { reverse(x = x) }
+
+/// Returns the lowest [count] bits of [x] in the other order, with zeros above them, as an index in a transform or a
+/// code of [count] bits takes them. Bits of [x] from [count] on are left out. At `bits(T)` it is [reverse].
+export fn reverse_low(x: T, count: u32 in 1..=bits(T)) -> T where T in u8, u16, u32, u64 {
+  return reverse(x = x) >> (bits(T) - count)
+}
+
+property(x: T, count: u32 in 1..=bits(T)) {
+  let turned = reverse_low(x = x, count = count)
+  for i in 0..bits(T) {
+    (turned >> i) & 1 == (if i < count then (x >> (count - 1 - i)) & 1 else 0)
+  }
+}
+
+// A code of up to 15 bits.
+workload code(x: u32, count: u32 in 1..=15) { reverse_low(x = x, count = count) }
+
+/// Calls [do] with the place of each set bit of [of], the lowest first. 0 calls nothing. It reads [of] once, so what
+/// [do] changes does not change the walk. A block cannot leave it: a function that stops early loops by itself.
+///
+///     Bits.each(of = waiting, do = (bit) { free[bit] = true })
+export fn each(of: u64, do: fn(bit: u32 in 0..64)) {
+  var left = of
+  for _ in 0..popcount(of) {
+    // A turn is taken only while a bit is left, so the mask takes nothing away.
+    do(bit = tzcnt(left) & (word - 1))
+    left = left & wrap(left - 1)
+  }
+}
+
+property(of: u64) {
+  var seen: u64 = 0
+  var past: u32 = 0
+  var in_order = true
+  each(of = of, do = (bit) {
+    if bit < past { in_order = false }
+    past = bit + 1
+    seen = seen | (1 << bit)
+  })
+  seen == of and in_order
+}
+
+// A handful of registers, and a full word.
+workload(of: u64 in 0..=0xFFFF) {
+  var sum: u32 = 0
+  each(of = of, do = (bit) { wrap(sum += bit) })
+}
 
 /// Transposes the square of 64 by 64 bits whose rows are the words of [of], in place: bit `k` of word `i` changes
 /// places with bit `i` of word `k`, both counted from bit 0. So 64 numbers become 64 words with one bit of each, the

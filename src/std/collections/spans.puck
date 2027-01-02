@@ -23,6 +23,7 @@
 ///
 /// [Graphs] groups edges by source this way. Use [Lists.List] for groups that grow independently.
 module Spans
+import Views
 
 /// A span names [count] consecutive elements starting at zero-based index [at]. Both fields are in elements of the view
 /// you pass. The default span is empty at zero. Two empty spans at different positions compare unequal.
@@ -115,6 +116,70 @@ export fn drop_first(span: Span, count: u32) -> Span {
 
 workload(at: u32 in 0..=last_start, n: u32 in 1..=group) { drop_first(span = Span(at = at, count = n), count = 1) }
 
+/// Takes spans of which each says in its count how many elements its group has, makes each an empty span at the place
+/// where its group begins, one group behind the other from 0, and returns how many elements there are in all. The `at`
+/// that a span had is not read. This is the first pass of a grouping by counting, whose second pass puts each element
+/// at `at + count` of its group and counts it. A total past the largest `u32` stays there, as do the places of the
+/// groups behind it. No spans give 0.
+export fn lay_end_to_end(spans: &[Span]) -> u32 {
+  var next: u32 = 0
+  for k in 0..length(spans) {
+    let count = spans[k].count
+    spans[k] = Span(at = next)
+    next = sat(next + count)
+  }
+  return next
+}
+
+example {
+  let spans = stack([Span(at = 9, count = 2), Span(), Span(count = 3)])
+  lay_end_to_end(spans = spans) == 5
+  spans == stack([Span(), Span(at = 2), Span(at = 2)])
+  let far = stack([Span(count = greatest(u32)), Span(count = 2), Span(count = 1)])
+  lay_end_to_end(spans = far) == greatest(u32) and far[1].at == greatest(u32) and far[2].at == greatest(u32)
+  lay_end_to_end(spans = far[0..0]) == 0
+}
+
+workload(n: u32 in 0..=32, many: u32 in 0..=group) {
+  let spans = stack([Span; 32])
+  for k in 0..32 { spans[k] = Span(count = many) }
+  lay_end_to_end(spans = spans[0..n])
+}
+
+/// Returns the index of the run that holds the element [nth], where [starts] says for each run where it begins and
+/// never goes back: the last start that is not past [nth]. An empty run begins where the next one does and yields to
+/// it. The last run has no end here, so a [nth] far behind it gives that run. An empty view gives 0, and so does a
+/// [nth] in front of the first start.
+export fn holding(starts: [u32], nth: u32) -> u64 {
+  return max(Views.partition_point(items = starts, before = (it) { it <= nth }), 1) - 1
+}
+
+// A look at each start, one after the other.
+property(counts: [u32; 8], nth: u32, n: u32 in 0..=8) {
+  let starts = stack([u32; 8])
+  var next: u32 = 0
+  for k in 0..8 {
+    starts[k] = next
+    next += counts[k] % 4
+  }
+  let at = nth % 40
+  var want: u64 = 0
+  for k in 0..n { if starts[k] <= at { want = k } }
+  holding(starts = starts[0..n], nth = at) == want
+}
+
+example {
+  let none: [u32] = []
+  holding(starts = none, nth = 7) == 0 and holding(starts = stack([3u32, 5]), nth = 2) == 0
+  holding(starts = stack([0u32, 2, 2, 5]), nth = 2) == 2 and holding(starts = stack([0u32, 2, 2, 5]), nth = 99) == 3
+}
+
+workload(nth: u32 in 0..=capacity, n: u32 in 0..=32) {
+  let starts = stack([u32; 32])
+  for k in 0..32 { starts[k] = k * group }
+  holding(starts = starts[0..n], nth = nth)
+}
+
 // Keep the 33rd bit for the bounds check. The lower bound saves a second check that a slice ends at or above its start.
 positional fn past(at: u32, count: u32) -> u64 where result >= at { return u64(at) + count }
 
@@ -122,7 +187,7 @@ positional fn past(at: u32, count: u32) -> u64 where result >= at { return u64(a
 // list and its spare slots must survive a write. Read through the old view too, to check that it shares storage.
 property(used: u32 in 0..=33, at: u32 in 0..=34, count: u32 in 0..=34) {
   let all = stack([u16; 35])
-  for i in 0..35 { all[i] = i }
+  Views.count_up(to = all)
   let items = &all[1..1 + used]
   let span = Span(at = at, count = count)
   let fits = at <= used and count <= used - at

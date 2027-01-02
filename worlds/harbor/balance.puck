@@ -10,11 +10,15 @@ module Balance
 import Boats
 import Cels
 import DotLetters
+import Headings
 import Lattices
 import Paints
 import Tide
 import Voyage
 import Vectors
+import Views
+import Multipliers
+import Distances
 
 input water: Tide.Water?
 input in_sea: u32?
@@ -137,7 +141,7 @@ tick {
     flew = ticks
   }
   put(own = &state, kind = in_air, place = 0, count = wrap(quay.freed + book.sunk - book.back))
-  for k in min(told, fish_most)..fish_most { spots[k] = nowhere }
+  Views.fill(to = &spots[min(told, fish_most)..fish_most], value = nowhere)
 
   // The scales come to this on their own, ten times a second.
   missing = i32(clamp(i64(fish_most) - i64(told), -9999, 9999))
@@ -159,22 +163,10 @@ positional fn corner(i: i32) -> float32x2 {
 positional fn placed(p: float32x2, screen: float32x2) -> float32x4 {
   return (p.x / 9 * screen.y / screen.x, -p.y / 9, 0, 1)
 }
-positional fn box(p: float32x2, at: float32x2, half: float32x2, round: float32) -> float32 {
-  let q = (abs(p.x - at.x) - half.x + round, abs(p.y - at.y) - half.y + round)
-  return Vectors.magnitude(v = (max(q.x, 0), max(q.y, 0))) + min(max(q.x, q.y), 0) - round
-}
-positional fn oval(p: float32x2, at: float32x2, size: float32x2) -> float32 {
-  return (Vectors.magnitude(v = (p - at) / size) - 1) * min(size.x, size.y)
-}
-positional fn beside(p: float32x2, a: float32x2, b: float32x2) -> float32 {
-  let d = b - a
-  let q = p - a
-  return Vectors.magnitude(v = q - d * clamp((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y + 0.00001), 0, 1))
-}
 positional fn side_of(x: float32) -> float32 { return if x < 0 then -1 else 1 }
 // Something between 0 and 1 for a number, the same each time.
 positional fn dice(n: u32, which: u32) -> float32 {
-  var x: u32 = wrap(n * 0x9e3779b1 + which * 0x85ebca77)
+  var x: u32 = wrap(n * Multipliers.golden_prime + which * Multipliers.murmur_prime)
   x = wrap((x ^ (x >> 15)) * 0x2c1b3c6d)
   x = wrap((x ^ (x >> 12)) * 0x297a2d39)
   return float32((x ^ (x >> 15)) >> 8) / 16777216
@@ -254,12 +246,12 @@ pass house: graphics(screen, clear = (0.02, 0.015, 0.06, 1)) {
       return (Cels.mix((0.03, 0.022, 0.085), (0.075, 0.06, 0.19), ring * 0.9), 1)
     }
     // The house: basalt, with a loft for the bottles, the quay, and the cellars below.
-    let loft = box(at, (8.3, 4.95), (7.1, 3.3), 0.3) + tear * 0.06
-    let room = box(at, (8.3, -1.05), (7.1, 2.1), 0.3) + tear * 0.06
+    let loft = Distances.to_box(at - (8.3, 4.95), (7.1, 3.3), 0.3) + tear * 0.06
+    let room = Distances.to_box(at - (8.3, -1.05), (7.1, 2.1), 0.3) + tear * 0.06
     let along = (at.x - 1.2) / 1.775
     let nth = clamp(along - fract(along), 0, 7)
     let arch_at: float32x2 = (1.2 + (nth + 0.5) * 1.775, -6.6)
-    let vault = max(box(at, arch_at, (0.76, 1.75), 0.74), -8.1 - at.y) + tear * 0.05
+    let vault = max(Distances.to_box(at - arch_at, (0.76, 1.75), 0.74), -8.1 - at.y) + tear * 0.05
     let hole = min(min(loft, room), vault)
     let line = Cels.line(0.06, pixel)
     if hole > 0 {
@@ -306,8 +298,11 @@ pass bottles: graphics(screen) {
   fragment(p: float32x2, jar: u32, size: float32, own: float32) -> color0 {
     let pixel = 18 / screen_size.y / size
     let clock = float32(latest(ticks) % 72000) / 60
-    let body = min(box(p, (-0.14, 0), (0.7, 0.43), 0.32), box(p, (0.66, 0), (0.24, 0.13), 0.03))
-    let cork = box(p, (0.92, 0), (0.07, 0.15), 0.03)
+    let body = min(
+      Distances.to_box(p - (-0.14, 0), (0.7, 0.43), 0.32),
+      Distances.to_box(p - (0.66, 0), (0.24, 0.13), 0.03),
+    )
+    let cork = Distances.to_box(p - (0.92, 0), (0.07, 0.15), 0.03)
     let line = Cels.line(0.035, pixel)
     let off = min(body, cork)
     if off > line { discard }
@@ -318,7 +313,7 @@ pass bottles: graphics(screen) {
     let wave = sin_turns(p.x * 1.3 + clock * 0.4 + own) * (if sails then 0.03 else 0.006)
     let top = 0.06 + wave
     // The light that slides on the glass.
-    if beside(p, (-0.55, 0.3), (0.2, 0.32)) < 0.02 { return (cream, 1) }
+    if Distances.to_segment(p, (-0.55, 0.3), (0.2, 0.32)) < 0.02 { return (cream, 1) }
     // The ship, which leans with the sea that it has.
     let tilt = sin_turns(clock * 0.31 + own * 7) * (if sails then 0.16 else 0)
     let q0 = p - (-0.4, top)
@@ -395,7 +390,7 @@ pass things: graphics(screen) {
       let nod = sin_turns(clock * 0.37 + float32(who) * 0.17) * 0.05
       let coat = max(max(abs(p.x) - 0.1 - (0.3 - p.y) * 0.12, p.y - 0.33), -p.y)
       let head = Vectors.magnitude(v = p - (0, 0.41)) - 0.085
-      let rod = beside(p, (side * 0.06, 0.25), (side * 0.56, 0.75 + nod)) - max(0.012, pixel * 0.5)
+      let rod = Distances.to_segment(p, (side * 0.06, 0.25), (side * 0.56, 0.75 + nod)) - max(0.012, pixel * 0.5)
       let off = min(coat, head)
       if min(off - line * 0.7, rod) > 0 { discard }
       if off > 0 and rod > 0 { return (Paints.ink, 1) }
@@ -411,9 +406,10 @@ pass things: graphics(screen) {
       let s = float32(shown(lean))
       let c = sqrt(max(0, 1 - s * s))
       let q = p - (0, 1.2)
-      let along: float32x2 = (q.x * c - q.y * s, q.x * s + q.y * c)
+      let slant: float32x2 = (c, s)
+      let along = Headings.rotate_vector(h = slant, v = q)
       let post = max(abs(p.x) - 0.09 - max(0, -1.2 - p.y) * 1.4, max(-1.72 - p.y, p.y - 1.35))
-      let bar = box(along, (0, 0), (2.5, 0.07), 0.05)
+      let bar = Distances.to_box(along, (2.5, 0.07), 0.05)
       let knob = Vectors.magnitude(v = q) - 0.17
       let left: float32x2 = (-2.45 * c, 1.2 + 2.45 * s)
       let right: float32x2 = (2.45 * c, 1.2 - 2.45 * s)
@@ -425,7 +421,8 @@ pass things: graphics(screen) {
         pans = min(pans, max(Vectors.magnitude(v = o - (0, -1.05)) - 0.72, o.y + 1.35))
         ropes = min(
           ropes,
-          min(beside(o, (0, 0), (-0.64, -1.35)), beside(o, (0, 0), (0.64, -1.35))) - max(0.014, pixel * 0.5),
+          min(Distances.to_segment(o, (0, 0), (-0.64, -1.35)), Distances.to_segment(o, (0, 0), (0.64, -1.35)))
+              - max(0.014, pixel * 0.5),
         )
       }
       let off = min(min(post, bar), min(knob, pans))
@@ -446,15 +443,22 @@ pass things: graphics(screen) {
     let is_shy = latest(missing) != 0
     let to: float32 = if is_shy then 1 else -1
     let sway = sin_turns(clock * 0.21) * 0.12
-    let body = min(oval(p, (0.05, -0.38), (0.4, 0.46)), oval(p, (0.22, -0.62), (0.4, 0.22)))
+    let body = min(
+      Distances.to_ellipse(p - (0.05, -0.38), (0.4, 0.46)),
+      Distances.to_ellipse(p - (0.22, -0.62), (0.4, 0.22)),
+    )
     let head_at: float32x2 = (to * 0.12, 0.2)
     let h = p - head_at
     let ear = min(
       max(max(abs(h.x - 0.17) - 0.11 + (h.y - 0.12) * 0.42, 0.1 - h.y), h.y - 0.4),
       max(max(abs(h.x + 0.17) - 0.11 + (h.y - 0.12) * 0.42, 0.1 - h.y), h.y - 0.4),
     )
-    let head = min(oval(h, (0, 0), (0.31, 0.26)), ear)
-    let tail = min(beside(p, (0.45, -0.68), (0.72, -0.35)), beside(p, (0.72, -0.35), (0.62 + sway, 0.02))) - 0.075
+    let head = min(Distances.to_ellipse(h, (0.31, 0.26)), ear)
+    let tail = min(
+      Distances.to_segment(p, (0.45, -0.68), (0.72, -0.35)),
+      Distances.to_segment(p, (0.72, -0.35), (0.62 + sway, 0.02)),
+    )
+        - 0.075
     let off = min(min(body, head), tail)
     if off > line { discard }
     if off > 0 { return (Paints.ink, 1) }
@@ -555,7 +559,7 @@ pass fish: graphics(screen) {
     return (placed(at + turned * size, screen_size), c, size, i32(kind), mood)
   }
   fragment(p: float32x2, size: float32, kind: i32, mood: float32) -> color0 {
-    let body = oval(p, (0.15, 0), (0.85, 0.4))
+    let body = Distances.to_ellipse(p - (0.15, 0), (0.85, 0.4))
     let tail = max(max(p.x + 0.55, -p.x - 1.1), abs(p.y) - (-p.x - 0.45) * 0.75)
     if min(body, tail) > 0 { discard }
     let sleeps = kind == i32(in_cellar)

@@ -22,6 +22,7 @@
 /// after a [decommit].
 module Pages
 import Bytes
+import Integers
 import SplitMix64
 
 unsafe {
@@ -40,6 +41,10 @@ export const page: u64 = 4096
 
 /// Reservation alignment and size step in bytes (65,536).
 export const step: u64 = 65536
+
+/// The bytes of a cache line on the processors that Puck runs on. Two cores that write to one line wait for each other,
+/// and a walk loads a line at once.
+export const cache_line: u64 = 64
 
 /// The most bytes that one [System] reserves at a time, all its ranges together: 1 TiB on every machine.
 ///
@@ -139,6 +144,18 @@ export struct System {
   lacks: u64 = 0
 }
 
+/// The [System] that lies at the address [at], such as one that was handed to a thread or kept in a struct as a number.
+/// Nobody checks that a system lies there, or that it still does.
+export positional unsafe fn system_at(at: u64) -> &[System] where length(result) == 1 {
+  return view_from_pointer(&[System], ptr(at), 1)
+}
+
+example {
+  let s = stack(System)
+  s.secret = 7
+  unsafe { system_at(u64(address(s)))[0].secret == 7 }
+}
+
 /// Configures [to] for Windows using `VirtualAlloc` ([virtual_alloc]) and `VirtualFree` ([virtual_free]) from
 /// `kernel32.dll`. Leaves [System.kind] at `0` if either pointer is `null`.
 export unsafe fn windows(to: &System, virtual_alloc: ptr, virtual_free: ptr) {
@@ -156,7 +173,7 @@ export unsafe fn linux(to: &System, map: ptr, protect: ptr, advise: ptr, unmap: 
 /// Rounds [bytes] up to a multiple of [step] or returns `none` if [bytes] exceeds [most]. Zero stays zero.
 export fn whole(bytes: u64) -> u64? {
   if bytes > most { return none }
-  return (bytes + (step - 1)) / step * step
+  return Integers.round_up(x = bytes, to = step)
 }
 
 property(bytes: u64 in 0..=most) {

@@ -2,6 +2,7 @@
 /// that writes a layout and the node that opens one both take them from here. So do they the numbers that a type
 /// allows.
 module Measures
+import Bits
 import Integers
 import Views
 
@@ -115,7 +116,7 @@ export fn tagged(held: Extent) -> Tagged? {
 }
 
 /// Returns the bits that a whole number of [bytes] bytes has.
-export fn mask(bytes: u32 in 1..=16) -> u128 { return greatest(u128) >> (128 - 8 * bytes) }
+export fn mask(bytes: u32 in 1..=16) -> u128 { return Bits.low_mask(count = 8 * bytes) }
 
 // Where `T` is one number of [bytes] bytes with a bit pattern to spare, `T?` is one number of the same kind and width, a
 // value is stored as itself, and `none` is 0 where 0 is no value of `T`, else a pattern that the width fixes

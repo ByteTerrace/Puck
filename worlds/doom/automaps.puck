@@ -9,6 +9,7 @@ import Keys
 import Letters
 import Pictures
 import Sayings
+import Texts
 import Wads
 
 const unit: i32 = Fixeds.unit
@@ -195,10 +196,11 @@ export positional fn respond(g: &Games.Game, m: &Automap, h: &Heads.Head, s: Key
       own.message = if m.grid then Sayings.AMSTR_GRIDON else Sayings.AMSTR_GRIDOFF
     }
     'm' {
-      let text = stack([u8; 40])
-      let n = Letters.append(&text, Letters.append(&text, 0, Sayings.texts[Sayings.AMSTR_MARKEDSPOT]), " ")
-      let _ = Letters.append_number(&text, n, m.mark)
-      Heads.say(&g, &h, g.console, Letters.until_zero(text))
+      let text = stack(Texts.Writer(to = stack([u8; 40])))
+      text.write(Sayings.texts[Sayings.AMSTR_MARKEDSPOT])
+      text.write(" ")
+      text.write_number(m.mark)
+      Heads.say(&g, &h, g.console, text.shortened())
       m.marks[m.mark] = Point(x = wrap(m.x + m.w / 2), y = wrap(m.y + m.h / 2))
       m.mark = (m.mark + 1) % 10
     }

@@ -6,7 +6,9 @@
 /// in [wait_u32], [sleep_ms] or [step_aside]. Then another one runs whose wait is over. The files are those of the
 /// volume that the image came from, and those of [MemoryFiles] where it came over the network.
 module Os
+import Addresses
 import ArmFirmware
+import Bits
 import Bytes
 import Cpu
 import Datagrams
@@ -16,7 +18,9 @@ import Firmware
 import Gates
 import HttpMessages
 import Instants
+import Integers
 import MemoryFiles
+import MulCrc
 import Pages
 import Texts
 import Timers
@@ -632,7 +636,10 @@ fn write_entries() -> bool {
   for k in 0..6 {
     let gate = unsafe { own + 16 * u64(vectors[k]) }
     unsafe {
-      s.firmware_entries[k] = u64(load(u16, gate)) | (u64(load(u16, gate + 6)) << 16) | (u64(load(u32, gate + 8)) << 32)
+      s.firmware_entries[k] = Integers.u64_of(
+        high = load(u32, gate + 8),
+        low = Bits.halves(low = load(u16, gate), high = load(u16, gate + 6)),
+      )
     }
     let entry = unsafe { u64(code + entries_at + 16 * k) }
     unsafe { store(u16, gate, wrap(u16(entry & 0xFFFF))) }
@@ -661,10 +668,9 @@ fn here() -> u32 {
 fn say_later(text: [u8]) {
   let s = unsafe { &Machine(m()) }
   while unsafe { atomic_exchange(u32, address(s.said_lock), 1) != 0 } unbounded { pause() }
-  let used = min(s.said_used, 4096)
-  let count = min(length(text), 4096 - used)
-  unsafe { Bytes.copy(to = address(s.said) + used, from = address(text), count = count) }
-  s.said_used = wrap(u32(used + count))
+  let w = stack(Texts.Writer(to = &s.said, used = min(s.said_used, 4096)))
+  w.write(text)
+  s.said_used = wrap(u32(w.used))
   unsafe { atomic_exchange(u32, address(s.said_lock), 0) }
 }
 
@@ -943,8 +949,8 @@ positional fn read_address(text: [u8]) {
   let address = stack([u8; 4])
   for part in 0..4 {
     let from = at
-    while at < length(text) and text[at] >= '0' and text[at] <= '9' bound 4 { at += 1 }
-    let number = number_of(text[from..at] else "")
+    while at < length(text) and Texts.is_digit(c = text[at]) bound 4 { at += 1 }
+    let number = Texts.parse_u64(text = text[from..at] else "") else 0
     if at == from or number > 255 or (part < 3 and (text[at] else 0) != '.') { return }
     address[part] = wrap(u8(number))
     if part < 3 { at += 1 }
@@ -953,18 +959,14 @@ positional fn read_address(text: [u8]) {
   if (text[at] else 0) == ':' {
     at += 1
     let from = at
-    while at < length(text) and text[at] >= '0' and text[at] <= '9' bound 6 { at += 1 }
-    port = number_of(text[from..at])
+    while at < length(text) and Texts.is_digit(c = text[at]) bound 6 { at += 1 }
+    port = Texts.parse_u64(text = text[from..at]) else 0
     if at == from or port == 0 or port > 65535 { return }
   }
   if (text[at] else 0) != '/' { return }
   // The folder is the path up to its last `/`.
-  var end = at
-  for k in at..length(text) {
-    if text[k] == 0 { break }
-    if text[k] == '/' { end = k + 1 }
-  }
-  let folder: [u8] = text[at..end] else ""
+  let path = Texts.nth_part(text[min(at, length(text))..], '\0', 0)
+  let folder: [u8] = path[0..(Texts.last_position(path, '/') else 0) + 1] else ""
   if length(folder) > 255 { return }
   unsafe { Bytes.copy(to = address(s.boot_folder), from = address(folder), count = length(folder)) }
   s.boot_address = address
@@ -975,10 +977,8 @@ positional fn read_address(text: [u8]) {
 positional fn boot_place(to: &[u8; 24]) -> [u8] {
   let s = unsafe { &Machine(m()) }
   let w = stack(Texts.Writer(to = to))
-  for part in 0..4 {
-    w.write_number(s.boot_address[part])
-    w.write(if part < 3 then "." else ":")
-  }
+  Addresses.write_ipv4(&w, bswap(load(u32, s.boot_address)))
+  w.write(":")
   w.write_number(s.boot_port)
   return w.shortened()
 }
@@ -1038,9 +1038,6 @@ positional fn add_argument(to: &Texts.Writer, word: [u8]) {
   let s = unsafe { &Machine(m()) }
   s.argument_count = wrap(s.argument_count + 1)
 }
-
-// The number that [text] writes in decimal digits, or 0.
-positional fn number_of(text: [u8]) -> u64 { return Texts.parse_u64(text = text) else 0 }
 
 // Reads the words of the launch. They are those of `LoadOptions` (UEFI §9.1.1), which a boot program writes: iPXE
 // puts the name of the image and a blank in front of them (`efi_image_cmdline` in `image/efi_image.c`), the shell of
@@ -1199,10 +1196,9 @@ example {
 // interface takes some for its address.
 fn fetched(path: [u8], to: &[u8]) -> u64 {
   let s = unsafe { &Machine(m()) }
-  let place = unsafe { stack(16) }
-  unsafe { store(u16, place, 2) }
-  unsafe { store(u16, place + 2, bswap(wrap(u16(s.boot_port)))) }
-  unsafe { Bytes.copy(to = place + 4, from = address(s.boot_address), count = 4) }
+  let place = unsafe { stack(Addresses.socket_bytes) }
+  // The address of the machine is kept with its bytes in the order that they are sent.
+  unsafe { Addresses.write_socket_address(place, bswap(load(u32, s.boot_address)), wrap(u16(s.boot_port))) }
   let socket = open_socket()
   if socket == 0 { return 0 }
   let until = timer().plus(Durations.seconds(20))
@@ -1309,8 +1305,7 @@ export fn out(text: [u8]) -> bool {
   let logged = s.console_file == 0 or write(file = s.console_file, bytes = text)
   if not logged { s.trouble.files = true }
   // A refusal is on the volume at once, whatever comes after it.
-  let front = "refused"
-  if length(text) >= length(front) and text[0..length(front)] == front { flush_logs() }
+  if Texts.starts_with(text = text, front = "refused") { flush_logs() }
   flush_soon()
   keep_for_listener(text)
   feed_watchdog()
@@ -1444,10 +1439,9 @@ positional fn keep_for_listener(text: [u8]) {
   let s = unsafe { &Machine(m()) }
   if unsafe { s.listener == null } { return }
   let l = unsafe { &Listener(s.listener) }
-  let used = min(l.kept_used, 65536)
-  let count = min(length(text), 65536 - used)
-  unsafe { Bytes.copy(to = address(l.kept) + used, from = address(text), count = count) }
-  l.kept_used = wrap(u32(used + count))
+  let w = stack(Texts.Writer(to = &l.kept, used = min(l.kept_used, 65536)))
+  w.write(text)
+  l.kept_used = wrap(u32(w.used))
 }
 
 // An event that sets [word] when it is signaled, or null.
@@ -1610,9 +1604,7 @@ fn tend_listener() {
   let count = unsafe { min(load(u32, got + 48), 72) }
   let bytes = unsafe { view_from_pointer([u8], load(ptr, got + 56), count) }
   if count >= 8 and bytes[0..4] == console_mark {
-    var line: [u8] = bytes[8..]
-    while length(line) > 0 and line[length(line) - 1] <= ' ' bound 64 { line = line[0..length(line) - 1] }
-    obey(line)
+    obey(Texts.trimmed_end_where(bytes[8..], (c) { c <= ' ' }))
   }
   let _ = unsafe { Firmware.do_1(s.boot, Firmware.signal_event_at, load(ptr, got + 16)) }
 }
@@ -1663,13 +1655,19 @@ positional fn done(status: u64) -> bool {
   return status == 0
 }
 
+// The text at [path], or `none` after noting that it has no end.
+positional unsafe fn text_of(path: ptr) -> [u8]? {
+  let text = Bytes.borrow_c_string(p = path) else {
+    Machine(m()).status = Firmware.unsupported
+    return none
+  }
+  return text
+}
+
 // Opens [path] below the first folder of the volume. Returns 0 on failure.
 positional unsafe fn opened(path: ptr, mode: u64, attributes: u64) -> u64 {
   let s = &Machine(m())
-  let text = Bytes.borrow_c_string(p = path) else {
-    s.status = Firmware.unsupported
-    return 0
-  }
+  let text = text_of(path) else { return 0 }
   if s.in_memory != 0 {
     let file = MemoryFiles.open(path = text, mode = if mode == Firmware.mode_create then .over else .existing)
     if file == 0 { note_failure() }
@@ -1707,10 +1705,7 @@ example {
 /// Creates a new file for writing. Returns `0` on failure, also if there is one.
 export unsafe fn open_new(path: ptr) -> u64 {
   if Machine(m()).in_memory != 0 {
-    let text = Bytes.borrow_c_string(p = path) else {
-      Machine(m()).status = Firmware.unsupported
-      return 0
-    }
+    let text = text_of(path) else { return 0 }
     let file = MemoryFiles.open(path = text, mode = .new)
     if file == 0 { note_failure() }
     return file
@@ -1731,10 +1726,7 @@ export unsafe fn open_private(path: ptr) -> u64 { return open_new(path = path) }
 /// Opens or creates a file for appending. Returns `0` on failure.
 export unsafe fn open_append(path: ptr) -> u64 {
   if Machine(m()).in_memory != 0 {
-    let text = Bytes.borrow_c_string(p = path) else {
-      Machine(m()).status = Firmware.unsupported
-      return 0
-    }
+    let text = text_of(path) else { return 0 }
     let file = MemoryFiles.open(path = text, mode = .append)
     if file == 0 { note_failure() }
     return file
@@ -1852,14 +1844,8 @@ export fn flushes_moves() -> bool { return true }
 /// §13.5.14), and refuses a name that is taken: so what is at [to] goes first. FAT has no journal, and a cut of the
 /// power between the two leaves neither name, or both.
 export unsafe fn rename(from: ptr, to: ptr) -> bool {
-  let src = Bytes.borrow_c_string(p = from) else {
-    Machine(m()).status = Firmware.unsupported
-    return false
-  }
-  let dst = Bytes.borrow_c_string(p = to) else {
-    Machine(m()).status = Firmware.unsupported
-    return false
-  }
+  let src = text_of(from) else { return false }
+  let dst = text_of(to) else { return false }
   if Machine(m()).in_memory != 0 {
     if MemoryFiles.rename(from = src, to = dst) { return true }
     note_failure()
@@ -1909,11 +1895,9 @@ export unsafe fn rename(from: ptr, to: ptr) -> bool {
 /// The same here.
 export unsafe fn replace(from: ptr, to: ptr) -> bool { return rename(from = from, to = to) }
 
-// What tells [path] from the others (FNV-1a).
+// What tells [path] from the others (its table hash). It is never 0, which marks a lock that is free.
 positional unsafe fn told_of(path: ptr) -> u64 {
-  var told: u64 = 0xCBF29CE484222325
-  for byte in (Bytes.borrow_c_string(p = path) else "") { told = wrap((told ^ byte) * 0x100000001B3) }
-  return max(told, 1)
+  return max(MulCrc.hash(data = Bytes.borrow_c_string(p = path) else "", seed = 0), 1)
 }
 
 // Holds [path], which the firmware lets everybody open, for this handle: alone, or together with others that share
@@ -1970,10 +1954,7 @@ export fn no_directory_sync() -> bool { return false }
 
 export unsafe fn remove(path: ptr) -> bool {
   if Machine(m()).in_memory != 0 {
-    let text = Bytes.borrow_c_string(p = path) else {
-      Machine(m()).status = Firmware.unsupported
-      return false
-    }
+    let text = text_of(path) else { return false }
     if MemoryFiles.remove(path = text) { return true }
     note_failure()
     return false
@@ -2051,10 +2032,7 @@ unsafe fn is_directory(path: ptr) -> bool {
 
 export unsafe fn create_dir(path: ptr) -> bool {
   if Machine(m()).in_memory != 0 {
-    let text = Bytes.borrow_c_string(p = path) else {
-      Machine(m()).status = Firmware.unsupported
-      return false
-    }
+    let text = text_of(path) else { return false }
     if MemoryFiles.create_directory(path = text) { return true }
     note_failure()
     return false
@@ -2396,7 +2374,7 @@ export unsafe fn thread(start: ptr, given: ptr, stack: u64) -> bool {
   if s.code == null { return false }
   let place = first(for k in 1..most_threads_here where s.threads[k].state == 0) else { return false }
   let t = &s.threads[place]
-  let bytes = (clamp(stack, 65536, 1 << 30) + page - 1) / page * page
+  let bytes = Integers.round_up(x = clamp(stack, 65536, 1 << 30), to = page)
   // A thread that ended left its stack, which the next one of that size takes.
   if t.low == 0 or t.bytes != bytes {
     if t.low != 0 { release_stack(low = ptr(t.low)) }
@@ -2446,7 +2424,7 @@ export unsafe fn helper(start: ptr, given: ptr, stack: u64) -> bool {
   // The numbers of the processors run from 0, and the first one is whichever the firmware started with.
   let ahead = u64(s.helping)
   let number = if ahead < load(u64, first) then ahead else ahead + 1
-  let bytes = (clamp(stack, 65536, 1 << 30) + page - 1) / page * page
+  let bytes = Integers.round_up(x = clamp(stack, 65536, 1 << 30), to = page)
   let low = reserve_stack(bytes = bytes)
   if low == null { return false }
   let h = &s.helpers[min(s.helping, 14)]

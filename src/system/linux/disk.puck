@@ -3,6 +3,7 @@
 /// descriptor and one more.
 module LinuxDisk implements Disk
 import Bytes
+import LinuxStartup
 import Services
 import Views
 
@@ -96,7 +97,6 @@ const int_max = greatest(i32)
 
 // By the names of `errno.h`.
 const no_entry: u32 = 2
-const io_error: u32 = 5
 const file_too_large: u32 = 27
 const not_permitted: u32 = 1
 const broken_off: u32 = 4
@@ -107,17 +107,7 @@ const no_such_call: u32 = 38
 const no_name: u32 = 84
 const not_supported: u32 = 95
 
-// What Linux said last, of a call that failed.
-fn said() -> u32 {
-  let code = unsafe { u32(load(i32, c_errno()) & int_max) }
-  return if code == 0 then io_error else code
-}
-
-positional fn told(done: i32) -> u32 { return if done == 0 then 0 else said() }
-
-positional fn counted(count: i64) -> Services.Answer {
-  return if count < 0 then Services.Answer(code = said()) else Services.Answer(value = u64(count))
-}
+positional fn told(done: i32) -> u32 { return if done == 0 then 0 else LinuxStartup.said() }
 
 // Calls [does] with [path] and a NUL behind it, or gives why it is no path.
 fn at_path(path: [u8], does: fn(name: ptr) -> Services.Answer) -> Services.Answer {
@@ -221,7 +211,7 @@ export fn read_link(path: [u8], to: &[u8]) -> Services.Answer {
   let room = stack([u8; longest])
   let own = at_path(
     path = path,
-    does = (name) { unsafe { counted(c_readlink(path = name, to = address(room), room = longest)) } },
+    does = (name) { unsafe { LinuxStartup.counted(c_readlink(path = name, to = address(room), room = longest)) } },
   )
   if own.code != 0 { return own }
   // It says only as much as there is room for.
@@ -255,10 +245,10 @@ fn fd(of: u64) -> i32 { return wrap(of - 1) & int_max }
 // The number of a new file. One of the first three descriptors, which is free if somebody started the program without
 // that stream, would get what the program says: so it goes behind them.
 fn numbered(descriptor: i32) -> Services.Answer {
-  if descriptor < 0 { return Services.Answer(code = said()) }
+  if descriptor < 0 { return Services.Answer(code = LinuxStartup.said()) }
   if descriptor > stderr_fileno { return Services.Answer(value = u64(descriptor) + 1) }
   let other = unsafe { c_fcntl(descriptor, f_dupfd_cloexec, behind_standard) }
-  let code = if other < 0 then said() else 0
+  let code = if other < 0 then LinuxStartup.said() else 0
   let _ = unsafe { c_close(fd = descriptor) }
   return Services.Answer(code = code, value = u64(max(other, 0)) + 1)
 }
@@ -335,25 +325,39 @@ const at_once: u64 = 1 << 30
 const last: u64 = greatest(i64)
 
 export fn read(file: u64, to: &[u8]) -> Services.Answer {
-  return unsafe { counted(c_read(fd = fd(of = file), bytes = address(to), count = min(length(to), at_once))) }
+  return unsafe {
+    LinuxStartup.counted(c_read(fd = fd(of = file), bytes = address(to), count = min(length(to), at_once)))
+  }
 }
 
 export fn read_at(file: u64, at: u64, to: &[u8]) -> Services.Answer {
   if at > last { return Services.Answer(code = invalid) }
   return unsafe {
-    counted(c_pread(fd = fd(of = file), bytes = address(to), count = min(length(to), at_once), at = i64(at)))
+    LinuxStartup.counted(c_pread(
+      fd = fd(of = file),
+      bytes = address(to),
+      count = min(length(to), at_once),
+      at = i64(at),
+    ))
   }
 }
 
 export fn write_at(file: u64, at: u64, bytes: [u8]) -> Services.Answer {
   if at > last { return Services.Answer(code = file_too_large) }
   return unsafe {
-    counted(c_pwrite(fd = fd(of = file), bytes = address(bytes), count = min(length(bytes), at_once), at = i64(at)))
+    LinuxStartup.counted(c_pwrite(
+      fd = fd(of = file),
+      bytes = address(bytes),
+      count = min(length(bytes), at_once),
+      at = i64(at),
+    ))
   }
 }
 
 export fn append(file: u64, bytes: [u8]) -> Services.Answer {
-  return unsafe { counted(c_write(fd = fd(of = file), bytes = address(bytes), count = min(length(bytes), at_once))) }
+  return unsafe {
+    LinuxStartup.counted(c_write(fd = fd(of = file), bytes = address(bytes), count = min(length(bytes), at_once)))
+  }
 }
 
 fn flushed(descriptor: i32) -> u32 {
@@ -375,7 +379,7 @@ export fn flush_at(path: [u8]) -> u32 {
   let done = at_path(path = path, does = (name) {
     let own = unsafe { c_open(name, ends_with_us) }
     if own < 0 {
-      Services.Answer(code = said())
+      Services.Answer(code = LinuxStartup.said())
     } else {
       let code = flushed(descriptor = own)
       let _ = unsafe { c_close(fd = own) }
@@ -438,7 +442,7 @@ export fn open_folder(path: [u8]) -> Services.Answer {
   return at_path(path = path, does = (name) {
     let folder = unsafe { c_opendir(path = name) }
     if unsafe { folder == null } {
-      Services.Answer(code = said())
+      Services.Answer(code = LinuxStartup.said())
     } else {
       unsafe { Services.Answer(value = u64(folder)) }
     }

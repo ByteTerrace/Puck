@@ -191,6 +191,23 @@ workload(had: u32 in 1..=64) {
   p.digest(stack([u8; digest_bytes]))
 }
 
+/// Returns a list of [item] alone, in room that [p] has, or an empty one if there is none: for a list of a record that
+/// is to be written.
+export positional fn one(p: &Pen, item: T) -> [T] where T in zeroed {
+  let made = alloc([T; 1], &p.from) else { return [] }
+  made[0] = item
+  return made
+}
+
+example {
+  let arena = stack(Arenas.Arena)
+  arena.over(stack([u8; 64]))
+  let p = stack(Pen)
+  p.write(&arena.source)
+  let alone = one(&p, 7u32)
+  length(alone) == 1 and alone[0] == 7
+}
+
 /// Passes how many [items] there are, in 32 bits, and each of them by [each].
 export fn list(p: &Pen, items: [T], each: fn(it: T) -> T) -> [T] where T in zeroed {
   return p.rows(count = p.word(clamp(length(items))), items = items, each = each)

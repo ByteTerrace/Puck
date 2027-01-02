@@ -117,11 +117,7 @@ export positional fn to_der(raw: [u8; 64], to: &[u8; 72]) -> u32 in 0..=72 {
   var at: u32 in 0..=72 = 2
   for which in 0..2 {
     let own: [u8] = raw[which * 32..which * 32 + 32]
-    var skip: u32 in 0..=31 = 0
-    for i in 0..31 {
-      if own[i] != 0 { break }
-      skip = i + 1
-    }
+    let skip: u32 in 0..=31 = first(for i in 0..31 where own[i] != 0 { i }) else 31
     let wide: u32 in 0..=1 = if own[skip] >= 0x80 then 1 else 0
     let count = 32 - skip + wide
     if at + 2 + count > 72 { return 0 }
@@ -140,7 +136,7 @@ export positional fn to_der(raw: [u8; 64], to: &[u8; 72]) -> u32 in 0..=72 {
 export positional fn from_der(der: [u8], raw: &[u8; 64]) -> bool {
   if length(der) < 8 or length(der) > 72 or der[0] != 0x30 or der[1] != length(der) - 2 { return false }
   var at: u64 in 0..=200 = 2
-  for i in 0..64 { raw[i] = 0 }
+  raw = 0
   for which in 0..2 {
     let tag = der[at] else { return false }
     let count = der[at + 1] else { return false }

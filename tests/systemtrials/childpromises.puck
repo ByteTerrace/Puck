@@ -15,6 +15,7 @@ import SystemErrors
 import Texts
 import Threads
 import Time
+import Views
 
 // ---- The other program
 
@@ -23,8 +24,8 @@ const letters: [u8; 1000] = [for i in 0..1000 { u8('a' + i % 26) }]
 /// Does what the first of [words] says, and returns the exit code, or `none` if that is no part for it.
 export positional fn play(p: &Program.Program, words: &Lists.List(Environment.Argument)) -> u32? {
   let why = stack(SystemErrors.Failure)
-  let first = word(&words, 0)
-  let path = word(&words, 1)
+  let first = Environment.word(words.used(), 0)
+  let path = Environment.word(words.used(), 1)
   if first == "--repeats" {
     let to = stack([u8; 1000])
     while true unbounded {
@@ -61,7 +62,7 @@ export positional fn play(p: &Program.Program, words: &Lists.List(Environment.Ar
   }
   // Starts one that goes on by itself and holds the output of this one, tells of it in a file, and ends or stays.
   if first == "--leaves" or first == "--keeps" {
-    let own = own_path(&p)
+    let own = p.environment.own_path_or_empty(&p.room)
     let made = Children.detach(Children.Order(path = own, output = .own), ["--stays"], &why) else { return 8 }
     let text = told(&p, made.process, if made.is_apart then "apart" else "below")
     if not FileSystem.write(path, text, .visible, FileSystem.How(), &why) { return 7 }
@@ -70,7 +71,7 @@ export positional fn play(p: &Program.Program, words: &Lists.List(Environment.Ar
   // Has one below it that has one below that.
   if first == "--family" {
     let c = stack(Children.Child)
-    let order = Children.Order(path = own_path(&p))
+    let order = Children.Order(path = p.environment.own_path_or_empty(&p.room))
     if not Children.start(&c, order, ["--keeps", path], &why) { return 8 }
     return stay()
   }
@@ -106,14 +107,6 @@ positional fn down(n: u32) -> u32 depth 4 {
   return wrap(down(n - 1) + 1)
 }
 
-positional fn word(all: &Lists.List(Environment.Argument), at: u32) -> [u8] {
-  return (all.used()[at] else Environment.Argument()).text
-}
-
-positional fn own_path(p: &Program.Program) -> [u8] {
-  return p.environment.own_path(&p.room, stack(SystemErrors.Failure)) else ""
-}
-
 positional fn told(p: &Program.Program, process: Children.Process, how: [u8]) -> [u8] {
   return p.room.joined([p.room.decimal(process.number), " ", p.room.decimal(process.started), " ", how])
 }
@@ -128,7 +121,7 @@ export positional fn run(r: &Promises.Run, path: [u8], words: [[u8]], folder: [u
   return end.code
 }
 
-positional fn own(r: &Promises.Run) -> [u8] { return own_path(&r.program) }
+positional fn own(r: &Promises.Run) -> [u8] { return r.program.environment.own_path_or_empty(&r.program.room) }
 
 positional fn is_started(r: &Promises.Run, c: &Children.Child, words: [[u8]]) -> bool {
   let order = Children.Order(path = own(&r), input = .pipe, output = .pipe)
@@ -154,15 +147,10 @@ positional fn heard_of(r: &Promises.Run, name: [u8]) -> Told {
   return Told()
 }
 
-positional fn runs(process: Children.Process) -> bool {
-  let now = Children.at(process.number) else { return false }
-  return now == process
-}
-
 // Whether [process] ends within two seconds.
 positional fn is_gone(process: Children.Process) -> bool {
   for _ in 0..200 {
-    if not runs(process) { return true }
+    if not Children.runs(process) { return true }
     Time.pause(Durations.milliseconds(10))
   }
   return false
@@ -272,7 +260,7 @@ positional fn try_refusals(r: &Promises.Run) {
   Promises.hold(&r, "one that no system takes", is_long)
   r.why = SystemErrors.Failure()
   let long: &[u8] = r.program.room.zeros(200000)
-  for i in 0..length(long) { long[i] = 'a' }
+  Views.fill(to = long, value = 'a')
   Promises.hold(&r, "or that is too long", run(&r, own(&r), [long], "", &said) == 1000 and Promises.was(&r, .too_long))
   if Environment.is_windows() {
     let _ = Promises.write(&r, "one.bat", "exit 0\r\n", .visible)
@@ -301,7 +289,7 @@ positional fn try_talk(r: &Promises.Run) {
   let c = stack(Children.Child)
   let to = stack([u8; 16])
   Promises.hold(&r, "one to talk with starts", is_started(&r, &c, ["--repeats"]))
-  let is_same = runs(c.process) and c.process != Children.own() and Children.ended(&c, 0) == none
+  let is_same = Children.runs(c.process) and c.process != Children.own() and Children.ended(&c, 0) == none
   Promises.hold(&r, "it is a process with a number and a beginning", is_same)
   // Windows takes three numbers behind it for the same.
   let is_alone = not Environment.is_windows() or Children.at(sat(c.process.number + 1)) == none
@@ -369,7 +357,7 @@ positional fn try_ends(r: &Promises.Run) {
   Children.close(&c)
   let _ = is_started(&r, &c, ["--stays"])
   let other = Children.Process(number = c.process.number, started = c.process.started ^ 1)
-  Promises.hold(&r, "a process of another time is left alone", Children.end_process(other) and runs(c.process))
+  Promises.hold(&r, "a process of another time is left alone", Children.end_process(other) and Children.runs(c.process))
   Promises.hold(&r, "and the same one is ended", Children.end_process(c.process) and is_gone(c.process))
   Promises.hold(&r, "which its starter sees", Children.ended(&c, 5000) == killed)
   Children.close(&c)
@@ -385,13 +373,17 @@ positional fn try_trees(r: &Promises.Run) {
   let c = stack(Children.Child)
   let _ = is_started(&r, &c, ["--keeps", Promises.at(&r, "below")])
   let below = heard_of(&r, "below")
-  Promises.hold(&r, "a program starts one that goes on by itself", runs(below.process) and not below.is_apart)
+  Promises.hold(&r, "a program starts one that goes on by itself", Children.runs(below.process) and not below.is_apart)
   // Another one beside it is no part of it.
   let beside = stack(Children.Child)
   let _ = is_started(&r, &beside, ["--stays"])
   let _ = Children.end(&c)
-  Promises.hold(&r, "all below a program end with it", not runs(below.process) and not runs(c.process))
-  Promises.hold(&r, "and none beside it", runs(beside.process))
+  Promises.hold(
+    &r,
+    "all below a program end with it",
+    not Children.runs(below.process) and not Children.runs(c.process),
+  )
+  Promises.hold(&r, "and none beside it", Children.runs(beside.process))
   Children.close(&c)
   Children.close(&beside)
 
@@ -400,7 +392,7 @@ positional fn try_trees(r: &Promises.Run) {
   let code = run(&r, own(&r), ["--leaves", Promises.at(&r, "left")], "", &said)
   let left = heard_of(&r, "left")
   let took = Time.timer().since(from)
-  Promises.hold(&r, "what a program leaves goes on", code == 0 and runs(left.process) and left.is_apart)
+  Promises.hold(&r, "what a program leaves goes on", code == 0 and Children.runs(left.process) and left.is_apart)
   Promises.hold(&r, "and nobody waits for it", took.whole_seconds() < 20)
   Promises.hold(
     &r,
@@ -412,7 +404,7 @@ positional fn try_trees(r: &Promises.Run) {
   let order = Children.Order(path = own(&r))
   let family = Children.detach(order, ["--family", Promises.at(&r, "deep")], &r.why) else Children.Detached()
   let deep = heard_of(&r, "deep")
-  Promises.hold(&r, "one goes on beside this program", runs(family.process) and runs(deep.process))
+  Promises.hold(&r, "one goes on beside this program", Children.runs(family.process) and Children.runs(deep.process))
   Promises.hold(&r, "and all below it end with it", Children.end_process(family.process) and is_gone(deep.process))
 }
 

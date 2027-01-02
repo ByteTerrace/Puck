@@ -12,6 +12,7 @@
 ///
 /// Costs one walk over the steps of a function, and one more over each loop that has such an element.
 module Paces
+import Bits
 import Edited
 import Lists
 import Pir
@@ -34,7 +35,10 @@ export positional fn may_run(body: &Pir.Body) -> bool {
 // Whether [step] is the address of an element whose size takes more than the factor of an address.
 positional fn is_far(step: Pir.Step) -> bool {
   let each = step.number
-  return step.op == .index and each > 0 and each <= most_pace and (each > most_scale or each & (each - 1) != 0)
+  return step.op == .index
+      and each > 0
+      and each <= most_pace
+      and (each > most_scale or not Bits.is_power_of_two(x = each))
 }
 
 /// Does it for all loops of [c]. Returns whether it changed one.

@@ -158,6 +158,7 @@ import PatternTerms
 import SplitMix64
 import Texts
 import Utf8
+import Views
 
 // How many bytes of a literal that each match begins with are looked for ahead of the machine.
 const most_prefix: u32 = 64
@@ -617,7 +618,8 @@ positional fn anchor(p: &Pattern, node: PatternSyntax.Node, to: &Ways) {
   }
 }
 
-positional fn put_value(to: &[Value], at: u64, value: Value) -> bool {
+// Stores where the caller knows more of the index than it has to.
+positional fn put_at(to: &[T], at: u64, value: T) -> bool where T in any {
   to[at] = value else { return false }
   return true
 }
@@ -638,11 +640,6 @@ positional fn holds_condition(tree: &PatternSyntax.Tree, node: PatternSyntax.Nod
   }
 }
 
-positional fn put_flag(to: &[bool], at: u64, value: bool) -> bool {
-  to[at] = value else { return false }
-  return true
-}
-
 // How many ways all nodes of [tree] have together at most, or `none` if [from] has no room to work that out. A node
 // without an anchor or lookaround in or below it has one way, and every other one [PatternTables.most_branches] at
 // most, which [put_way] sees to.
@@ -652,7 +649,7 @@ positional fn most_ways(tree: &PatternSyntax.Tree, from: &Memory.Source) -> u64?
   for n in 0..tree.count {
     let node = tree.nodes[n] else { return none }
     let is_conditional = holds_condition(&tree, node, has)
-    if not put_flag(has, n, is_conditional) { return none }
+    if not put_at(has, n, is_conditional) { return none }
     total += if is_conditional then PatternTables.most_branches else 1u32
   }
   return total
@@ -811,7 +808,7 @@ positional fn lower(p: &Pattern, tree: &PatternSyntax.Tree, from: &Memory.Source
         return false
       }
     }
-    if not put_value(values, n, Value(at = used, count = made.count)) { return false }
+    if not put_at(values, n, Value(at = used, count = made.count)) { return false }
     used = sat(used + made.count)
   }
   let root = values[tree.root] else { return false }
@@ -852,7 +849,7 @@ positional fn literal_front(p: &Pattern, from: &Memory.Source) {
     let encoded = Utf8.encode(scalar = c)
     if length_of + encoded.length > most_prefix { break }
     for i in 0..encoded.length {
-      if not put_byte(prefix, length_of + i, Utf8.byte(encoded, i)) { return }
+      if not put_at(prefix, length_of + i, Utf8.byte(encoded, i)) { return }
     }
     length_of += encoded.length
     term = if one.kind == .chain then one.b else PatternTerms.empty_word
@@ -958,8 +955,7 @@ positional fn make_all(p: &Pattern) -> bool {
   for b in 0..p.branch_count {
     let branch = p.branches[b] else { return false }
     if not branch.has_ahead { continue }
-    let seen = p.seen
-    for i in 0..length(seen) { seen[i] = false }
+    Views.fill(to = p.seen, value = false)
     var head: u32 = 0
     var tail: u32 = 1
     p.queue[0] = branch.finder else { return false }
@@ -1073,9 +1069,6 @@ export fn room_for(p: &Pattern, bytes: u64) -> u64 {
 
 // ---- All matches
 
-// What stands from `at` on, and nothing behind the end.
-positional fn from_on(text: [u8], at: u64) -> [u8] { return text[at..] else "" }
-
 // The next match of a pattern that is one literal.
 positional fn next_literal(p: &Pattern, s: &PatternTables.Search) -> PatternTables.Outcome {
   let literal = p.prefix[0..p.prefix_length] else { return .failed }
@@ -1099,7 +1092,7 @@ export fn next(p: &Pattern, s: &PatternTables.Search) -> PatternTables.Outcome {
   // Before the marks are made: no match begins in front of the first place of the literal that each begins with.
   if p.prefix_length > 0 and s.at < (s.marked else greatest(u64)) {
     let literal = p.prefix[0..p.prefix_length] else { return .failed }
-    let rest = from_on(s.text, s.at)
+    let rest = s.text[s.at..] else ""
     let at = Texts.find(text = rest, part = literal) else {
       s.at = length(s.text) + 1
       return .absent
@@ -2168,15 +2161,9 @@ positional fn spell(ops: [u8], w: &Texts.Writer) {
   let whole = w.to[from..w.used] else { return }
   let n = length(whole)
   for i in 0..n {
-    if not put_byte(w.to, i, whole[i]) { return }
+    if not put_at(w.to, i, whole[i]) { return }
   }
   w.used = min(n, length(w.to))
-}
-
-// Writes one byte where the caller knows more of the index than it has to.
-positional fn put_byte(to: &[u8], at: u64, value: u8) -> bool {
-  to[at] = value else { return false }
-  return true
 }
 
 // The most nodes of a tree and the most letters of a text that the reckoning takes. A set of places is a mask.
@@ -2388,7 +2375,7 @@ property(
 // that property.
 positional fn is_made_whole(seed: u64) -> bool {
   let ops = stack([u8; 12])
-  for i in 0..12 { ops[i] = u8(SplitMix64.at(seed = seed, index = i) >> 56) }
+  SplitMix64.fill(to = ops, seed = seed, of = (draw) { u8(draw >> 56) })
   let one = stack(Texts.Writer(to = stack([u8; 512])))
   let two = stack(Texts.Writer(to = stack([u8; 512])))
   spell(ops[0..6], &one)

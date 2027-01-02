@@ -68,16 +68,16 @@ import Arenas
 import Edited
 import Evaluator
 import Facts
-import Interpreter
 import IselRanges
 import Kinds
 import Lists
+import Multipliers
 import OwnBuffers
 import Pir
 import PirText
+import RunTrials
 import Supplies
 import Texts
-import Verifier
 
 const nowhere: u32 = Pir.nowhere
 // The most that one sum adds to a number that counts, for it to be known as counting still.
@@ -301,17 +301,6 @@ positional fn widens(p: &Plan) -> bool {
   return (is_masked(&p) and not p.whole_lanes) or (p.fills and not p.needs_masks)
 }
 
-// [v] without what is only proved of it.
-positional fn unproved(c: &Edited.Code, v: u32) -> u32 {
-  var here = v
-  for _ in 0..8 {
-    let maker = c.maker(here)
-    if maker == nowhere or c.step(maker).op != .prove { break }
-    here = c.read_at(maker, 0)
-  }
-  return here
-}
-
 // ---- What the loop is
 
 // Whether [v] is defined in the body of the loop.
@@ -424,7 +413,7 @@ positional fn takes(c: &Edited.Code, p: &Plan, at: u32) -> bool {
   p.apart.clear()
   p.distances.clear()
   if c.room.short { return false }
-  for s in c.order(0) { for v in c.reads(s) { p.uses[v] = sat(p.uses[v] + 1) else { return false } } }
+  if not c.count_reads(p.uses) { return false }
   if p.seeks {
     if not seeks_on(&c, &p) { return refused(&p, .counter) }
     if not classifies(&c, &p) { return refused(&p, .step) }
@@ -530,7 +519,9 @@ positional fn counts(c: &Edited.Code, p: &Plan) -> bool {
   let params = c.carried(at)
   p.place = nowhere
   for k in 0..carried {
-    if (params[k] else nowhere) == p.counter and unproved(&c, c.read_at(last, k)) == after { p.place = k }
+    if (params[k] else nowhere) == p.counter and c.unproved(c.read_at(last, k), Edited.near_claims) == after {
+      p.place = k
+    }
   }
   let is_indexed = c.step(at).traits & .indexed == .indexed
   if p.place == nowhere and not (is_indexed and (c.params(p.body)[0] else nowhere) == p.counter) { return false }
@@ -844,7 +835,7 @@ positional fn goes_by(c: &Edited.Code, p: &Plan, depth: u32, holds: bool) -> Goi
   for k in 0..carried {
     let param = params[k] else nowhere
     let next = on_way(&c, &p, depth, holds, c.read_at(last, k))
-    if param == counter and unproved(&c, next) == after {
+    if param == counter and c.unproved(next, Edited.near_claims) == after {
       place = k
       continue
     }
@@ -1765,7 +1756,7 @@ positional fn is_free(c: &Edited.Code, p: &Plan) -> bool {
           if ahead != 0 and ahead < u64(p.width) * p.lanes { return false }
         } else {
           let pair = Distance(first = one, last = other)
-          if not any(for had in p.distances.used() { had == pair }) { c.room.push(&p.distances, pair) }
+          c.room.push_new(&p.distances, pair)
         }
       } else {
         // Opposite walks and shuffles still need the whole stretches apart.
@@ -1774,7 +1765,7 @@ positional fn is_free(c: &Edited.Code, p: &Plan) -> bool {
         }
         if (not one.down and one.plus < 0) or (not other.down and other.plus < 0) { return false }
         let pair = Pair(x = one.base, y = other.base, x_down = one.down, y_down = other.down)
-        if not any(for had in p.apart.used() { had == pair }) { c.room.push(&p.apart, pair) }
+        c.room.push_new(&p.apart, pair)
       }
       if p.apart.count + p.distances.count > 8 { return false }
     }
@@ -2603,29 +2594,20 @@ export enum Trial: u8 {
 }
 
 const trial_bytes: u32 = 2048
-const trial_base: u64 = 4096
 // So many bytes into the memory the first row begins. The second one begins that many behind the middle or around the
 // first.
 const trial_row: u32 = 512
 
-// What a loop gave: what it gathered, and how far it counted.
-struct Gave { all: u128 counted: u128 }
+/// What the first function of a trial gave: what it gathered, and a count.
+export struct Gave { all: u128 counted: u128 }
 
-// Runs the first function of [m] with the numbers [given]. Returns what it gives, or `none` where it stops for another
-// reason.
-positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Gave? {
-  let r = stack(Interpreter.Run)
-  r.module = m
-  r.memory = memory
-  r.base = trial_base
-  r.left = 1 << 20
-  if not Interpreter.open(r = &r, from = &from.source) { return none }
-  let own = r.arguments(4, &from.source) else { return none }
-  for k in 0..4 { own[k] = given[k] else { return none } }
-  if r.enter(0, &from.source) != .none or r.go(&from.source) != .done { return none }
-  let gives = r.handed()
-  if length(gives) != 2 { return none }
-  return Gave(all = gives[0], counted = gives[1])
+/// Runs the first function of [m] with the numbers [given], in a memory that begins at [RunTrials.trial_base]. Returns
+/// the two numbers that it gives, or `none` where it stops otherwise.
+export positional fn ran(m: &Pir.Module, memory: &[u8], given: [u64; 4], from: &Arenas.Arena) -> Gave? {
+  let made = stack(RunTrials.Ended)
+  RunTrials.ran(&m, memory, given, &from, &made)
+  if made.how != .done or made.count != 2 { return none }
+  return Gave(all = made.gives[0], counted = made.gives[1])
 }
 
 /// What the memory of a trial holds.
@@ -2639,7 +2621,7 @@ export enum Holds: u8 {
 
 // The word [k] of a memory that [holds] such words.
 positional fn word_at(holds: Holds, k: u32) -> u64 {
-  let drawn: u64 = wrap(u64(k) * 0x9E3779B97F4A7C15)
+  let drawn: u64 = wrap(u64(k) * Multipliers.golden)
   let pick: u32 = wrap(u32((drawn >> 59) & 31))
   let near: u64 = wrap(drawn & 7)
   if holds == .small or holds == .short or holds == .narrow {
@@ -2676,14 +2658,7 @@ export const trying_bytes: u32 = 1 << 19
 /// function, which takes two addresses and two numbers and gives two. Returns `false` for a text that is no right code.
 export positional fn opens(t: &Trying, source: [u8]) -> bool {
   t.room.open(&t.from.source)
-  t.code.room.open(&t.code.arena.source)
-  let told = stack(Texts.Writer(to = stack([u8; 256])))
-  if not PirText.read(source = source, to = &t.m, told = &told, from = &t.from.source) { return false }
-  if not Verifier.verify(of = &t.m, told = &told, from = &t.from.source) { return false }
-  let f = t.m.functions.get(0) else { return false }
-  if not Pir.show(of = &t.m, function = f, to = &t.body) { return false }
-  t.code.read(&t.body)
-  return true
+  return RunTrials.opens(&t.code, &t.m, &t.body, source, &t.from)
 }
 
 // The same over a memory that [holds] what is said.
@@ -2703,13 +2678,12 @@ export positional fn compares(t: &Trying, holds: Holds, b: u32, first: u64, unti
   let m = &t.m
   let from = &t.from
   let room = &t.room
-  let told = stack(Texts.Writer(to = stack([u8; 256])))
   if not any(for at in c.order(0) { any(for v in c.gives(at) { c.type(v).lanes > 1 }) }) { return .refused }
   // The choosing of instructions takes one number for all lanes, and the rules of PIR want one for each.
   for at in c.order(0) {
     if c.step(at).op != .vector or c.step(at).operands.count != 1 { continue }
     let all = stack(Lists.List(u32))
-    for _ in 0..u32(c.type(c.result(at)).lanes) { c.room.push(&all, c.read_at(at, 0)) }
+    c.room.push_repeated(&all, c.read_at(at, 0), u64(c.type(c.result(at)).lanes))
     c.set_reads(at, all.used())
   }
   let written = stack(Edited.Written)
@@ -2724,16 +2698,13 @@ export positional fn compares(t: &Trying, holds: Holds, b: u32, first: u64, unti
     if holds != .bytes { memory[k] = wrap(u8((word_at(holds, k / 8) >> (8 * (k % 8))) & 0xFF)) }
     other[k] = memory[k]
   }
-  let given = stack([trial_base + trial_row, trial_base + b, first, until])
+  let given = stack([RunTrials.trial_base + trial_row, RunTrials.trial_base + b, first, until])
   var right = Gave(all = 0, counted = 0)
   var stops = false
   if let gave = ran(&m, &memory, given, &from) { right = gave } else { stops = true }
-  let now = stack(Pir.begin(of = &m))
-  written.put_into(&m, &c, &room)
-  Pir.finish(of = &m, function = &now)
-  if let own = &m.functions.used()[0] { Pir.take_code(function = &own, rows = now) }
+  written.replace_code(&m, 0, &c, &room)
   if room.short { return .unread }
-  if not Verifier.verify(of = &m, told = &told, from = &from.source) { return .broken }
+  if not RunTrials.verifies(&m, &from) { return .broken }
   var wide = Gave(all = 0, counted = 0)
   var wide_stops = false
   if let gave = ran(&m, &other, given, &from) { wide = gave } else { wide_stops = true }
@@ -2979,9 +2950,7 @@ positional fn loops_of(how: u32 in 0..20, nth: u32 in 0..8, masks: bool) -> u32?
   if not Pir.show(of = &m, function = f, to = &body) { return none }
   c.read(&body)
   let _ = run(&c, masks, body.params, false)
-  var loops: u32 = 0
-  for at in c.order(0) { if c.step(at).op == .loop { loops = sat(loops + 1) } }
-  return loops
+  return u32(count(for at in c.order(0) where c.step(at).op == .loop))
 }
 
 // With masks the blocks do every turn of such a loop, so none is left for the rest, and what stands behind reads what

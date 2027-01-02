@@ -48,6 +48,7 @@
 ///     puckc run worlds/stroll --fresh --headless --ticks 288000 --replay worlds/stroll/hours.replay.txt
 module Stroll
 import Bindings
+import BitWords
 import Controls
 import DotLetters
 import Histories
@@ -55,6 +56,7 @@ import Springs
 import SplitMix64
 import Paints
 import Vectors
+import Quads
 input told: Bindings.Given
 
 /// How far the input goes back, and how many can follow. The node hashes the whole state after each tick, so all that
@@ -442,7 +444,7 @@ fn is_near(own: &State) -> bool {
 }
 
 positional fn burns(own: &State, lamp: u32 in 0..lamps) -> bool {
-  return (own.burning[lamp >> 6] >> (lamp & 63)) & 1 != 0
+  return BitWords.contains(of = own.burning, number = lamp)
 }
 
 // A stale nearest lamp must not turn a hit into an idle strike, even if the three totals still add up.
@@ -489,7 +491,7 @@ positional fn strike_nearest(own: &State, part: u32 in 0..=256) {
   let due = own.light_at(lamp, wrap((own.ticks - 1) * 256 + part))
   if at != due { own.blame(rule = .light, at = lamp, is = at, due = due) }
   if is_open(at = at) {
-    own.burning[lamp >> 6] = own.burning[lamp >> 6] | (1u64 << (lamp & 63))
+    BitWords.add(to = &own.burning, number = lamp)
     wrap(own.hits += 1)
     wrap(own.lit += 1)
     wrap(own.row += 1)
@@ -613,8 +615,7 @@ fn audit(own: &State) {
   let lamp = u32(own.ticks % lamps)
   let due = own.light_at(lamp, wrap(own.ticks * 256))
   if own.turns[lamp] != due { own.blame(rule = .light, at = lamp, is = own.turns[lamp], due = due) }
-  var all: u32 = 0
-  for word in own.burning { sat(all += u32(popcount(word))) }
+  let all = u32(BitWords.count(of = own.burning))
   if all != own.lit { own.blame(rule = .lit, at = 0, is = all, due = own.lit) }
   let this_night: u32 = wrap(own.hits - own.nights * lamps)
   if all != this_night { own.blame(rule = .lit, at = 0, is = all, due = this_night) }
@@ -1021,8 +1022,6 @@ property(seed: u64) {
 
 // ---- Paint
 
-const ends: [float32x2] = [(-1, -1), (1, -1), (1, 1), (-1, -1), (1, 1), (-1, 1)]
-
 const outline: float32x3 = Paints.ink
 const teal: float32x3 = Paints.teal
 const cream: float32x3 = Paints.cream
@@ -1046,8 +1045,6 @@ positional fn lens(level: u32, here: u32, left: u32, width: float32, count: u32,
   return if scale * width < 8 then 0 else scale
 }
 
-positional fn wash(a: float32x3, b: float32x3, t: float32) -> float32x3 { return a + (b - a) * t }
-
 positional fn cell(p: float32x2) -> float32x2 { return p - fract(p) }
 positional fn dab(p: float32x2) -> float32 {
   let a = fract(p * (0.173, 0.317))
@@ -1067,13 +1064,17 @@ positional fn coast(p: float32x2, grain: float32, boat: float32) -> float32x3 {
   let x = p.x
   let y = p.y + 5.5
   let sun = Vectors.magnitude(v = (p - (-2.87, -5.016)) * (1, 0.61))
-  var c = wash((0.34, 0.675, 0.755), (1, 0.804, 0.556), clamp(1 - abs(x + 2.8) * 0.19 + y * 0.27, 0, 1))
+  var c = Vectors.lerp(
+    a = (0.34, 0.675, 0.755),
+    b = (1, 0.804, 0.556),
+    t = clamp(1 - abs(x + 2.8) * 0.19 + y * 0.27, 0, 1),
+  )
   if sun < 0.24 { c = (1, 1, 0.85) }
   let hill = abs(fract(x * 0.63) - 0.5) * 0.44 + abs(fract(x * 1.35) - 0.5) * 0.21 + grain * 0.073
   if y > 0.83 - hill - max(0, x * 0.055) { c = (0.43, 0.415, 0.539) }
   if y > 0.91 - hill * 0.7 - abs(x) * 0.045 { c = (0.114, 0.284, 0.337) }
   if y > 0.719 {
-    c = wash((0.094, 0.44, 0.55), (0.59, 0.8, 0.79), 0.5 + grain)
+    c = Vectors.lerp(a = (0.094, 0.44, 0.55), b = (0.59, 0.8, 0.79), t = 0.5 + grain)
     if abs(x + 2.87) < 0.3 + grain * 0.9 { c = gleam }
   }
   // Reflected slivers of sunlight and two sails on the horizon.
@@ -1097,17 +1098,17 @@ positional fn clay(p: float32x2, grain: float32, boat: float32) -> float32x3 {
   let edge = abs(fract(tile) - (0.5, 0.5))
   let seam = max(edge.x, edge.y)
   let tint = dab(cell(tile))
-  let red = wash((0.355, 0.068, 0.041), (0.617, 0.17, 0.075), tint)
+  let red = Vectors.lerp(a = (0.355, 0.068, 0.041), b = (0.617, 0.17, 0.075), t = tint)
   let h = q.y + 4.32
   let bar = bay(q.x - h * 0.46)
   let beam = smoothstep(0.082, 0.142, bar) * (1 - smoothstep(7.6, 7.73, h - q.x * 0.32))
   let light = 1 - smoothstep(4.4, 5.1, abs(q.x))
-  var c = wash(violet, red, 0.45 + 0.18 * light)
+  var c = Vectors.lerp(a = violet, b = red, t = 0.45 + 0.18 * light)
   c += (0.362, 0.153, 0.065) * (0.26 + tint * 0.68) * beam * light
   let pane = bay(q.x + grain * 0.18 + (tint - 0.5) * 0.072)
   let shine = smoothstep(0.09, 0.17, pane) * (1 - smoothstep(0, 8, h))
-  let sky = wash((0.42, 0.545, 0.72), gleam, 1 - smoothstep(0.22, 1.4, abs(q.x + 2.87)))
-  if abs(q.y + 2.63 + grain * 0.22) > 0.075 { c = wash(c, sky, shine * (0.29 + 0.23 * grain)) }
+  let sky = Vectors.lerp(a = (0.42, 0.545, 0.72), b = gleam, t = 1 - smoothstep(0.22, 1.4, abs(q.x + 2.87)))
+  if abs(q.y + 2.63 + grain * 0.22) > 0.075 { c = Vectors.lerp(a = c, b = sky, t = shine * (0.29 + 0.23 * grain)) }
   if seam > 0.489 { c *= 0.66 }
   if seam > 0.474 and seam < 0.482 { c += (0.091, 0.056, 0.029) }
   let rim = max(abs(q.x), q.y)
@@ -1127,12 +1128,12 @@ positional fn bench(p: float32x2, c: float32x3, cutaway: bool, waiting: bool, pr
   let y = p.y
   var body = c
   let cast = abs(p.x - clamp(y + 1.1, 0, 2.95) * 0.29)
-  if cast < 1.57 and y > -1.2 and y < 2.16 { body = wash(c, violet, 0.64) }
+  if cast < 1.57 and y > -1.2 and y < 2.16 { body = Vectors.lerp(a = c, b = violet, t = 0.64) }
   if abs(x - 1.255) < 0.145 and y > 1.57 and y < 1.97 {
     body = if y > 1.84 then bronze else if x > 1.25 then outline else teal
   }
   if cutaway {
-    if abs(y) < 1.47 and x < 1.59 { body = wash(body, violet, 0.63) }
+    if abs(y) < 1.47 and x < 1.59 { body = Vectors.lerp(a = body, b = violet, t = 0.63) }
     if (abs(x - 1.48) < 0.066 and abs(y) < 1.52) or (x < 1.48 and abs(y + 1.42) < 0.066) { body = teal }
     if abs(x - 1.25) < 0.154 and abs(abs(y) - 1.21) < 0.274 { body = if abs(y) > 1.31 then bronze else teal }
     if abs(x - 0.16) < 0.016 and y > -0.11 and y < 2.1 { body = bronze }
@@ -1149,7 +1150,7 @@ positional fn bench(p: float32x2, c: float32x3, cutaway: bool, waiting: bool, pr
     body = if r > 0.15 then outline else if r > 0.09 then bronze else if r > 0.01 then cream else teal
     if proof and r > 0 { body = if bad then carmine else jade }
     if r < 0 and waiting {
-      body = wash(teal, outline, 0.37)
+      body = Vectors.lerp(a = teal, b = outline, t = 0.37)
       let dial = Vectors.magnitude(v = (x, y * 0.61))
       if abs(dial - 0.61) < 0.023 or abs(dial - 0.51) < 0.011 { body = bronze }
       if (x < 0.027 and y < 0 and y > -0.68) or (abs(y - p.x) < 0.045 and y > 0 and y < 0.32) { body = cream }
@@ -1165,7 +1166,7 @@ pass floors: graphics(screen, clear = (0.026, 0.017, 0.045, 1)) {
     let z = lens(k, latest(depth), latest(growing), screen_size.x, latest(past.count), latest(small))
     if z == 0 { return (crop, (0, 0), k) }
     let size: float32 = if k == 0 or (k == latest(depth) and latest(growing) == 0) then 1.12 else 1
-    let p = ends[i] * room * size
+    let p = Quads.corner(i) * room * size
     return (((p * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, k)
   }
   fragment(p: float32x2, level: u32) -> color0 {
@@ -1196,7 +1197,7 @@ pass lamps_on_clay: graphics(screen, blend = over) {
       return (crop, (0, 0), 0, 0, (2, 0))
     }
     let site: float32x2 = sites[j]
-    let p = ends[i] * (0.66, 1.2) + (0.17, 0)
+    let p = Quads.corner(i) * (0.66, 1.2) + (0.17, 0)
     let pos = (if j == 12 and not latest(small) then (0, 2.15) else site + (0.40, 0)) + p
     let turn = wrap(u32(latest(turns[j]) + 102400 - k * 15360)) % 25600
     let lit = (latest(glints[k]) >> j) & 1
@@ -1290,7 +1291,7 @@ pass lamps_on_clay: graphics(screen, blend = over) {
 pass keeper: graphics(screen) {
   vertex(i: vertex_index) -> (position, p: float32x2) {
     let z = lens(4, latest(depth), latest(growing), screen_size.x, latest(past.count), latest(small))
-    let p = ends[i] * (1.5, 1.32)
+    let p = Quads.corner(i) * (1.5, 1.32)
     return (((p * z - shown(me.eye.position) * 0.06) / room, 0, 1), p)
   }
   fragment(p: float32x2) -> color0 {
@@ -1358,7 +1359,7 @@ pass travellers: graphics(screen, blend = over) {
     let now = shown(me.pos)
     let where_ = if print then shown(train[min(j, 127)].pos) else if live then now else was
     if print {
-      let q = ends[i]
+      let q = Quads.corner(i)
       let pos = where_ + q * (0.032, 0.07) + (if j % 2 == 0 then -0.045 else 0.045, 0)
       return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), q, 3, 0)
     }
@@ -1373,7 +1374,7 @@ pass travellers: graphics(screen, blend = over) {
     let covered = if live then latest(is_covered) else latest(past.entries[step].wish.covered)
     let wrong = not live and (latest(cracks) >> k) & 1 != 0
     let kind = if wrong then 4u32 else if not live and k == latest(depth) then 1u32 else if covered then 2u32 else 0u32
-    let p = ends[i] * (0.74, 1.55) + (0.211, 0.12)
+    let p = Quads.corner(i) * (0.74, 1.55) + (0.211, 0.12)
     let pos = where_ + p * (if tiny then 0.42 else 1)
     return (((pos * z - shown(me.eye.position) * 0.06) / room, 0, 1), p, kind, stride)
   }
@@ -1442,7 +1443,7 @@ pass evidence: graphics(screen) {
     let k = u32(n % 4) + 1
     let bad = (latest(cracks) >> k) & 1 != 0
     let ok = u32(latest(views)) & 16 != 0
-    let p = ends[i]
+    let p = Quads.corner(i)
     if n < 4 {
       if not ok { return (crop, p, 0, 0) }
       let pos = (-0.09 + float32(n) * 0.06, 0.952) + p * (0.025, 0.021)
@@ -1506,7 +1507,7 @@ pass evidence: graphics(screen) {
 // The views. Each is a run of instances: 256 bars of the past, 128 places, then the stick, the commands and the lamp.
 pass laid_over: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x4) {
-    let end: float32x2 = ends[i]
+    let end: float32x2 = Quads.corner(i)
     let hidden: float32x4 = (2, 2, 0, 1)
     let looks = u32(latest(views))
     let wide = screen_size.x / screen_size.y

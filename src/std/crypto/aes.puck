@@ -42,6 +42,7 @@ module Aes
 import Bits
 import ByteWords
 import Cpu
+import Integers
 import Sha256
 import Views
 
@@ -519,7 +520,7 @@ export fn count_back(key: Key, counter: [u8; block_bytes], data: [u8], to: &[sec
 }
 
 positional fn number_of(counter: [u8; block_bytes]) -> u128 {
-  return (u128(bswap(load(u64, counter))) << 64) | bswap(load(u64, counter[8..]))
+  return Integers.u128_of(high = bswap(load(u64, counter)), low = bswap(load(u64, counter[8..])))
 }
 
 // A counter as four words, the highest first, and as the bytes of a block.
@@ -655,8 +656,8 @@ fn stream_sliced(s: Key, first: u128, from: [secret u8], to: &[secret u8]) {
   while length(rest) > 0 and length(room) > 0 bound Views.most {
     for i in 0..4 {
       let one = as_block(wrap(first + at + i))
-      columns[2 * i] = one.x | (u64(one.y) << 32)
-      columns[2 * i + 1] = one.z | (u64(one.w) << 32)
+      columns[2 * i] = Integers.u64_of(high = one.y, low = one.x)
+      columns[2 * i + 1] = Integers.u64_of(high = one.w, low = one.z)
     }
     s.encrypt_sliced(columns)
     for i in 0..8 { store(secret u64, made[8 * i..], columns[i]) }
@@ -680,21 +681,10 @@ positional fn read(block: [secret u8]) -> Element where length(block) >= block_b
   return Element(low = bswap(load(u64, block[8..])), high = bswap(load(u64, block)))
 }
 
-// The 64 bits of [x] in the other order: each two neighbours change places, then each two pairs, then the halves of
-// each byte, and then the bytes.
-positional fn reversed(x: secret u64) -> secret u64 {
-  var v = ((x & each_second) << 1) | ((x >> 1) & each_second)
-  v = ((v & each_two) << 2) | ((v >> 2) & each_two)
-  v = ((v & each_four) << 4) | ((v >> 4) & each_four)
-  return bswap(v)
-}
-
-property(x: u64) { reveal(reversed(x)) == Bits.reverse(x = x) }
-
 // The product of two words without carries, for a processor without an instruction for it: there the one of `clmul`
 // takes a time that depends on them.
 positional fn carryless(a: secret u64, b: secret u64) -> secret u128 {
-  return (u128(reversed(lower(reversed(a), reversed(b))) >> 1) << 64) | lower(a, b)
+  return (u128(Bits.reverse(x = lower(Bits.reverse(x = a), Bits.reverse(x = b))) >> 1) << 64) | lower(a, b)
 }
 
 property(a: u64, b: u64) {
@@ -841,7 +831,8 @@ fn tag_of(s: Key, nonce: [u8; nonce_bytes], extra: [u8], data: [u8]) -> Element 
 // The counter of the first block of data: the one behind that of the tag. In GCM only the last 32 bits count on, and no view
 // is long enough for them to run over.
 positional fn first_counter(nonce: [u8; nonce_bytes]) -> u128 {
-  return (u128(bswap(load(u64, nonce))) << 64) | (u64(bswap(load(u32, nonce[8..]))) << 32) | 2
+  let low = Integers.u64_of(high = bswap(load(u32, nonce[8..])), low = 2)
+  return Integers.u128_of(high = bswap(load(u64, nonce)), low = low)
 }
 
 /// Encrypts [text] to the front of [to], writes the [tag] with which [open] sees whether anybody changed it or [extra],
@@ -1290,10 +1281,8 @@ property(seed: u64, is_long: bool, block: [u8; block_bytes]) {
   fast.made(own, true)
   let one = stack([secret u8; block_bytes])
   let two = stack([secret u8; block_bytes])
-  for i in 0..block_bytes {
-    one[i] = block[i]
-    two[i] = block[i]
-  }
+  Views.copy(to = one, from = block)
+  Views.copy(to = two, from = block)
   encrypt(key = key, block = one) and encrypt(key = fast, block = two)
   reveal(one[..]) == reveal(two[..]) and reveal(one[..]) != block[..]
   decrypt(key = fast, block = one) and decrypt(key = key, block = two)
@@ -1351,7 +1340,7 @@ property(seed: u64, count: u32 in 0..=200, more: u32 in 0..=32, bit: u32 in 0..1
   let key = stack(Key)
   key.made(bytes[0..if seed % 2 == 0 then 32 else 16], fast)
   let nonce = stack([u8; nonce_bytes])
-  for i in 0..nonce_bytes { nonce[i] = public[i] }
+  Views.copy(to = nonce, from = public[0..nonce_bytes])
   let extra = public[16..16 + more]
   let room = stack([u8; 200])
   let tag = stack([u8; tag_bytes])

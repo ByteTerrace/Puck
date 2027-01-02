@@ -81,7 +81,6 @@ unsafe {
     fn GetProcessHeap() -> ptr
     fn HeapAlloc(heap: ptr, flags: u32, bytes: u64) -> ptr
     fn HeapFree(heap: ptr, flags: u32, at: ptr) -> i32
-    fn GetLastError() -> u32
   }
 }
 
@@ -92,7 +91,6 @@ const is_broken: u32 = 109
 const no_name: u32 = 123
 const too_long: u32 = 206
 const is_late: u32 = 258
-const gen_failure: u32 = 31
 const invalid_parameter: u32 = 87
 
 // The other numbers of the Windows headers (winbase.h, winnt.h, processthreadsapi.h, jobapi2.h).
@@ -139,13 +137,7 @@ const attributes_bytes = 512                   // of room for the list of attrib
 const pipe_bytes = 1 << 16
 const ended_code = 1                           // of a program that was ended here
 
-// What Windows said last, of a call that failed.
-fn said() -> u32 {
-  let code = unsafe { GetLastError() }
-  return if code == 0 then gen_failure else code
-}
-
-positional fn told(done: i32) -> u32 { return if done == 0 then said() else 0 }
+positional fn told(done: i32) -> u32 { return if done == 0 then WinStartup.said() else 0 }
 
 unsafe fn drop(handle: ptr) { if handle != null { let _ = CloseHandle(handle = handle) } }
 
@@ -270,7 +262,7 @@ unsafe fn copy_for_child(from: u64, to: ptr) -> u32 {
     flags = WinDisk.as_usual,
     template = null,
   )
-  if u64(handle) == greatest(u64) { return said() }
+  if u64(handle) == greatest(u64) { return WinStartup.said() }
   store(ptr, to, handle)
   return 0
 }
@@ -340,7 +332,7 @@ unsafe fn begun(
   let size = stack([u64(attributes_bytes)])
   let count: u32 = if job == null then 1 else 2
   if InitializeProcThreadAttributeList(list = list, count = count, flags = 0, size = address(size)) == 0 {
-    return said()
+    return WinStartup.said()
   }
   let jobs = stack([job])
   let is_listed = has_attribute(
@@ -351,7 +343,7 @@ unsafe fn begun(
   )
       and (job == null
           or has_attribute(list = list, attribute = job_list_attribute, value = address(jobs), size = pointer_bytes))
-  var code = if is_listed then 0 else said()
+  var code = if is_listed then 0 else WinStartup.said()
   if code == 0 {
     // "This is to prevent error mode dialogs from hanging the application", and those of what it starts, which would
     // wait for a click if a library is missing
@@ -411,7 +403,7 @@ unsafe fn limit(job: ptr, flags: u32) -> u32 {
 export fn start(what: &Services.Launch, to: &Services.Running) -> u32 {
   to = Services.Running()
   let job = unsafe { CreateJobObjectW(security = null, name = null) }
-  if unsafe { job == null } { return said() }
+  if unsafe { job == null } { return WinStartup.said() }
   var code = unsafe { limit(job = job, flags = if what.is_loose then as_tree | lets_out else as_tree) }
   let input = stack([0u64, 0])
   let output = stack([0u64, 0])
@@ -582,7 +574,7 @@ export fn own() -> u32 { return unsafe { GetCurrentProcessId() } }
 fn opened(process: u32, ends: bool) -> Services.Answer {
   let handle = unsafe { OpenProcess(access = if ends then to_end else to_look, inherit = 0, process = process) }
   if unsafe { handle == null } {
-    let code = said()
+    let code = WinStartup.said()
     return Services.Answer(code = if code == invalid_parameter then is_missing else code)
   }
   // Windows takes the next three numbers for the same process.

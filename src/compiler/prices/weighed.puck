@@ -226,8 +226,8 @@ example {
       ])
 }
 
-// So many picoseconds as nanoseconds with two digits behind the point.
-positional fn ns(room: &Supplies.Supply, time: u64) -> [u8] {
+/// So many picoseconds as nanoseconds with two digits behind the point, in memory of [room].
+export positional fn ns(room: &Supplies.Supply, time: u64) -> [u8] {
   if time == greatest(u64) { return "no limit known" }
   let all: u64 = sat(time + 5) / 10
   return room.copy(Texts.decimal_steps(all, 2, stack([u8; Texts.longest_number])))
@@ -280,8 +280,8 @@ positional fn close_bench(b: &Bench) {
 
 // The function [name] of [m], from 1, or 0.
 positional fn row_of(m: &Pir.Module, name: u32) -> u32 {
-  for k in 0..m.functions.count { if (m.functions.get(k) else Pir.Function()).name == name { return sat(k + 1) } }
-  return 0
+  let at: u32 = first_position(for f in m.functions.used() where f.name == name) else { return 0 }
+  return sat(at + 1)
 }
 
 positional fn put_value(
@@ -301,21 +301,16 @@ positional fn put_value(
   return own
 }
 
-positional fn put_numbers(r: &Supplies.Supply, m: &Pir.Module, f: &Pir.Function, numbers: [u128]) -> Spans.Span {
-  let at: u32 = wrap(m.numbers.count - f.numbers.at)
-  r.push_all(&m.numbers, numbers)
-  return Spans.Span(at = at, count = wrap(m.numbers.count - f.numbers.at - at))
-}
-
-positional fn put_distances(
+// Puts [items] behind the rows of [list] and says where they stand among those of a function whose rows begin at
+// [first].
+positional fn put_rows(
   r: &Supplies.Supply,
-  m: &Pir.Module,
-  f: &Pir.Function,
-  distances: [Pir.Distance],
-) -> Spans.Span {
-  let at: u32 = wrap(m.distances.count - f.distances.at)
-  r.push_all(&m.distances, distances)
-  return Spans.Span(at = at, count = wrap(m.distances.count - f.distances.at - at))
+  list: &Lists.List(T),
+  first: u32,
+  items: [T],
+) -> Spans.Span where T in zeroed {
+  let all = r.put_all(&list, items)
+  return Spans.Span(at = wrap(all.at - first), count = all.count)
 }
 
 positional fn put_step(
@@ -328,8 +323,7 @@ positional fn put_step(
 ) {
   var step = row
   step.results = gives
-  step.operands = Spans.Span(at = wrap(m.operands.count - f.operands.at), count = wrap(u32(length(reads))))
-  r.push_all(&m.operands, reads)
+  step.operands = put_rows(&r, &m.operands, f.operands.at, reads)
   r.push(&m.steps, step)
 }
 
@@ -491,7 +485,7 @@ positional fn put_side(
     let was = now[k] else { return 0 }
     let value = put_value(&r, &m, &f, type, own, 0)
     let op: Pir.Op = if one.knows == .number then .constant else .prove
-    let row = Pir.Step(op = op, extra = put_numbers(&r, &m, &f, one.numbers))
+    let row = Pir.Step(op = op, extra = put_rows(&r, &m.numbers, f.numbers.at, one.numbers))
     let taken = stack([was])
     put_step(&r, &m, &f, row, taken[0..if op == .constant then 0 else 1], Spans.Span(at = value, count = 1))
     now[k] = value else { return 0 }
@@ -523,9 +517,9 @@ positional fn put_side(
     row.region = placed[step.region] else 0
     row.other = placed[step.other] else 0
     if step.op == .constant or step.op == .prove or step.op == .switch {
-      row.extra = put_numbers(&r, &m, &f, step.extra.view(numbers) else [])
+      row.extra = put_rows(&r, &m.numbers, f.numbers.at, step.extra.view(numbers) else [])
     } else if step.op == .load or step.op == .store or step.op == .index or step.op == .offset {
-      row.extra = put_distances(&r, &m, &f, step.extra.view(distances) else [])
+      row.extra = put_rows(&r, &m.distances, f.distances.at, step.extra.view(distances) else [])
     }
     put_step(&r, &m, &f, row, reads.used(), gives)
   }

@@ -319,10 +319,7 @@ positional fn loops_of(all: [Source]) -> u64 {
 }
 
 // The part of the name of a loop that is the function in whose text it is,
-positional fn function_of(name: [u8]) -> [u8] {
-  let part = stack(Texts.Cursor(rest = name))
-  return part.read_part('\t')
-}
+positional fn function_of(name: [u8]) -> [u8] { return Texts.nth_part(name, '\t', 0) }
 
 // and the part that is its line.
 positional fn text_of(name: [u8]) -> [u8] {
@@ -412,7 +409,7 @@ positional fn put_maybe(
 ) {
   if length(lost) == 0 or length(fresh) == 0 { return }
   let by_text = stack(Lists.List(Source))
-  for one in fresh { room.push(&by_text, one) }
+  room.push_all(&by_text, fresh)
   room.sort(items = &by_text.used(), less = (a, b) { Views.is_less(a = text_of(a.name), b = text_of(b.name)) })
   let texts = by_text.used()
   var named: u32 = 0

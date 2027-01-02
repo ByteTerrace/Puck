@@ -4,6 +4,7 @@ module WebSockets
 import Base64
 import Sha1
 import Texts
+import Views
 
 const guid: [u8] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -107,8 +108,7 @@ export positional fn read(bytes: [u8]) -> Front {
   if short < 126 { return Front(reading = .read, kind = kind, ends = ends, size = 6, count = short) }
   let more: u32 = if short == 126 then 2 else 8
   if length(bytes) < 2 + more { return Front() }
-  var count: u64 = 0
-  for i in 0..more { count = (count << 8) | bytes[2 + i] else { return wrong } }
+  let count = Views.read_big_number(bytes, 2, more, 0u64)
   if (more == 2 and count < 126) or (more == 8 and (count < 65536 or count >> 63 != 0)) { return wrong }
   return Front(reading = .read, kind = kind, ends = ends, size = min(6 + more, 14), count = count)
 }
@@ -128,7 +128,7 @@ export positional fn write(kind: Kind, count: u64, to: &[u8; 10]) -> u32 in 2..=
   }
   let more: u32 in 2..=8 = if count < 65536 then 2 else 8
   to[1] = if more == 2 then 126 else 127
-  for i in 0..more { to[2 + i] = u8((count >> (8 * (more - 1 - i))) & 255) }
+  Views.write_big_number(&to, 2, more, count)
   return 2 + more
 }
 

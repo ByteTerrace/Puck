@@ -62,7 +62,7 @@ struct Work {
 
 /// Whether the bytes of [i] leave all flags alone.
 export positional fn keeps(c: &Lir.Code, i: Lir.Ins) -> bool {
-  let by = c.used(i)[1] else Lir.Arg.absent
+  let by = c.operand(i, 1)
   return match i.op {
     nothing, moves, step, load, store, address, extend, invert { true }
     // By a number `rorx` has no flags, and by a register the shifts of BMI2.
@@ -76,10 +76,6 @@ export positional fn keeps(c: &Lir.Code, i: Lir.Ins) -> bool {
 positional fn flag(of: u32) -> Lir.Arg { return Lir.Arg.flag(of) }
 
 positional fn at(c: &Lir.Code, n: u32) -> Lir.Ins { return c.ins.used()[n] else Lir.Ins(op = .leave) }
-
-// The operand [k] that [i] uses, or that it defines.
-positional fn use(c: &Lir.Code, i: Lir.Ins, k: u32) -> Lir.Arg { return c.used(i)[k] else Lir.Arg.absent }
-positional fn definition(c: &Lir.Code, i: Lir.Ins, k: u32) -> Lir.Arg { return c.defined(i)[k] else Lir.Arg.absent }
 
 positional fn set_use(c: &Lir.Code, i: Lir.Ins, k: u32, to: Lir.Arg) {
   c.args.used()[u64(i.first) + i.defines + k] = to else { return }
@@ -167,8 +163,8 @@ positional fn is_step(i: Lir.Ins) -> bool { return i.op == .overflows and i.memb
 
 // Whether [i] can be written in a form that leaves the flags alone: as a `lea`.
 positional fn can_keep(c: &Lir.Code, i: Lir.Ins) -> bool {
-  let a = use(&c, i, 0)
-  let b = use(&c, i, 1)
+  let a = c.operand(i, 0)
+  let b = c.operand(i, 1)
   if a.register() == none or i.takes != 0 { return false }
   if i.op == .shift { return i.member == 0 and i.size == 8 and b == .number(1) }
   if i.op != .alu or (i.member != with_add and i.member != with_subtract) { return false }
@@ -188,9 +184,9 @@ positional fn by_number(i: Lir.Ins, b: Lir.Arg) -> i64? {
 // Writes the instruction at [n] in that form.
 positional fn keep(c: &Lir.Code, n: u32) {
   var i = at(&c, n)
-  let b = use(&c, i, 1)
+  let b = c.operand(i, 1)
   if i.op == .shift {
-    set_use(&c, i, 1, use(&c, i, 0))
+    set_use(&c, i, 1, c.operand(i, 0))
     i.op = .address
   } else if b.is_immediate() {
     i.number = by_number(i, b) else { return }
@@ -209,7 +205,7 @@ positional fn keep(c: &Lir.Code, n: u32) {
 // choices that follow one another and ask it and nothing else.
 positional fn hands_on(w: &Work, c: &Lir.Code, n: u32) {
   let own = at(&c, n)
-  let over = definition(&c, own, 1).register() else { return }
+  let over = c.definition(own, 1).register() else { return }
   if w.writes.must_get(over) != 1 { return }
   let asked = w.reads.must_get(over)
   var found: u32 = 0
@@ -219,16 +215,16 @@ positional fn hands_on(w: &Work, c: &Lir.Code, n: u32) {
     if next.cold != own.cold { return }
     if next.op == .nothing { continue }
     if next.op == .overflows and found == 0 {
-      if next.member == 7 or asked != 1 or not is_value(use(&c, next, 2), over) { return }
+      if next.member == 7 or asked != 1 or not is_value(c.operand(next, 2), over) { return }
       set_use(&c, next, 2, flag(alone))
       last = k
       break
     }
     let is_choice = next.op == .select and next.tests == 0 and next.takes == 0
     if is_choice and (next.cond == .equal or next.cond == .unequal) {
-      let b = use(&c, next, 1)
-      if not is_value(use(&c, next, 0), over) or b != .number(0) { return }
-      if is_value(use(&c, next, 2), over) or is_value(use(&c, next, 3), over) { return }
+      let b = c.operand(next, 1)
+      if not is_value(c.operand(next, 0), over) or b != .number(0) { return }
+      if is_value(c.operand(next, 2), over) or is_value(c.operand(next, 3), over) { return }
       found = (found + 1)
       if found < asked { continue }
       last = k
@@ -277,7 +273,7 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
     if i.cold { return false }
     if i.op == .overflows {
       if not is_step(i) or t.asked != 0 { return false }
-      let had = use(&c, i, 2).register() else { return false }
+      let had = c.operand(i, 2).register() else { return false }
       if t.first == 0 {
         t.first = n
         t.carry = had
@@ -285,7 +281,7 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
         return false
       }
       t.last = n
-      let made = definition(&c, i, 1).register() else { return false }
+      let made = c.definition(i, 1).register() else { return false }
       if w.reads.must_get(made) != 1 or w.writes.must_get(made) != 1 { return false }
       carry = made
     } else if i.op == .compare {
@@ -300,8 +296,8 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
   if t.asked == 0 or reads_in(&c, one.head, one.end, initial) != 1 { return false }
   // Behind the last step its carry goes to where the first one takes it, and the counter to where it was.
   let compared = at(&c, t.asked)
-  let next = use(&c, compared, 0).register() else { return false }
-  t.many = use(&c, compared, 1)
+  let next = c.operand(compared, 0).register() else { return false }
+  t.many = c.operand(compared, 1)
   if w.writes.must_get(next) != 1 { return false }
   if not t.many.is_immediate() and t.many.register() == none { return false }
   if is_made_in(&c, one.head, one.end, t.many) { return false }
@@ -311,9 +307,9 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
   for n in sat(one.head + 1)..one.end {
     let i = at(&c, n)
     if made_by(&c, i, next) {
-      let a = use(&c, i, 0).register() else { return false }
+      let a = c.operand(i, 0).register() else { return false }
       if not can_keep(&c, i) or i.size != compared.size { return false }
-      let b = use(&c, i, 1)
+      let b = c.operand(i, 1)
       if not b.is_immediate() or (by_number(i, b) else 0) != 1 { return false }
       t.counted = n
       t.counter = a
@@ -321,7 +317,7 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
     if made_by(&c, i, initial) {
       if i.op != .moves or is_carried or n < t.last { return false }
       for k in 0..i.defines {
-        if is_value(definition(&c, i, k), initial) and is_value(use(&c, i, k), final) { is_carried = true }
+        if is_value(c.definition(i, k), initial) and is_value(c.operand(i, k), final) { is_carried = true }
       }
       if not is_carried { return false }
     }
@@ -333,14 +329,13 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
     if not made_by(&c, i, counter) { continue }
     if i.op != .moves or is_counted or n < t.counted { return false }
     for k in 0..i.defines {
-      if is_value(definition(&c, i, k), counter) and is_value(use(&c, i, k), next) { is_counted = true }
+      if is_value(c.definition(i, k), counter) and is_value(c.operand(i, k), next) { is_counted = true }
     }
     if not is_counted { return false }
   }
   if not is_counted { return false }
   // Nobody else goes to its head.
-  var ways: u32 = 0
-  for i in c.ins.used() { if (i.op == .jump or i.op == .jcc) and i.label == head.label { ways = (ways + 1) } }
+  let ways = count(for i in c.ins.used() where (i.op == .jump or i.op == .jcc) and i.label == head.label)
   if ways != 1 or any(for l in c.ways.used() { l == head.label }) { return false }
   return is_begun(&w, &c, &t)
 }
@@ -349,8 +344,8 @@ positional fn is_sum(w: &Work, c: &Lir.Code, one: Lir.Loop, t: &Turns) -> bool {
 positional fn is_multiple(c: &Lir.Code, i: Lir.Ins) -> bool { return factor(&c, i) != none }
 
 positional fn factor(c: &Lir.Code, i: Lir.Ins) -> i64 in 0..=1073741824? {
-  let b = use(&c, i, 1)
-  if i.size != 8 or i.takes != 0 or use(&c, i, 0).register() == none { return none }
+  let b = c.operand(i, 1)
+  if i.size != 8 or i.takes != 0 or c.operand(i, 0).register() == none { return none }
   let amount = match b { number(bits) { bits } else { return none } }
   if i.op == .shift and i.member == 0 and amount < 31 { return 1i64 << amount }
   if i.op == .multiply and amount < 1 << 30 { return i64(amount) }
@@ -363,8 +358,8 @@ positional fn are_of_counter(w: &Work, c: &Lir.Code, t: &Turns) -> bool {
   for n in sat(t.head + 1)..t.end {
     let i = at(&c, n)
     if keeps(&c, i) or can_keep(&c, i) or not is_multiple(&c, i) { continue }
-    let made = definition(&c, i, 0)
-    if not is_value(use(&c, i, 0), counter) or at(&c, t.counted).size != 8 { return false }
+    let made = c.definition(i, 0)
+    if not is_value(c.operand(i, 0), counter) or at(&c, t.counted).size != 8 { return false }
     let id = made.register() else { return false }
     if w.writes.must_get(id) != 1 or reads_in(&c, n, t.end, id) != w.reads.must_get(id) { return false }
   }
@@ -387,8 +382,8 @@ positional fn is_begun(w: &Work, c: &Lir.Code, t: &Turns) -> bool {
     if t.from == .absent {
       if i.op == .moves {
         for k in 0..i.defines {
-          let to = definition(&c, i, k)
-          let had = use(&c, i, k)
+          let to = c.definition(i, k)
+          let had = c.operand(i, k)
           if is_value(to, counter) { t.from = had }
           if is_value(to, carry) and not is_settled {
             is_settled = true
@@ -426,8 +421,8 @@ positional fn says_below(w: &Work, c: &Lir.Code, t: &Turns, cond: Notes.Conditio
   for a in stack([t.from, t.many]) {
     if let id = a.register() { if w.writes.must_get(id) != 1 { return false } }
   }
-  let a = use(&c, compared, 0)
-  let b = use(&c, compared, 1)
+  let a = c.operand(compared, 0)
+  let b = c.operand(compared, 1)
   let is_none = a == t.many and b == .number(0) and cond == .equal
   if is_none and t.from == .number(0) { return true }
   return (a == t.from and b == t.many and cond == .above_or_equal)
@@ -463,12 +458,12 @@ positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
       continue
     }
     let by = factor(&c, i) else { continue }
-    let made = definition(&c, i, 0)
+    let made = c.definition(i, 0)
     if t.from.is_immediate() {
       let begins = Lir.number(wrap(t.from.immediate() * u64(by)))
       add(&w, &c, &room, t.head, Lir.Ins(op = .moves), [made], [begins])
     } else {
-      add(&w, &c, &room, t.head, Lir.Ins(op = i.op, size = 8, member = i.member), [made], [t.from, use(&c, i, 1)])
+      add(&w, &c, &room, t.head, Lir.Ins(op = i.op, size = 8, member = i.member), [made], [t.from, c.operand(i, 1)])
     }
     add(&w, &c, &room, t.end, Lir.Ins(op = .step, number = by), [made], [made])
     c.ins.used()[n] = Lir.Ins(statement = i.statement) else { return }
@@ -490,7 +485,7 @@ positional fn roll(w: &Work, c: &Lir.Code, room: &Supplies.Supply, t: &Turns) {
     let i = at(&c, n)
     if i.op != .moves { continue }
     for k in 0..i.defines {
-      let to = definition(&c, i, k)
+      let to = c.definition(i, k)
       if is_value(to, carry) or (not is_read and is_value(to, counter)) {
         set_definition(&c, i, k, Lir.Arg.absent)
         set_use(&c, i, k, Lir.Arg.absent)
@@ -532,13 +527,13 @@ positional fn steps(c: &Lir.Code, n: u32, from: u32 in 0..most_long, to: &[bool;
       if not keeps(&c, i) { return Steps() }
       continue
     }
-    let had = use(&c, i, 2)
+    let had = c.operand(i, 2)
     let begins = had == .number(0)
     if not is_step(i) or i.member != with_add or i.size != 8 { return Steps() }
     if begins != (made.count == 0) or (not begins and had.flag_of() == none) { return Steps() }
     made = Steps(count = (made.count + 1), last = k)
     to[k] = true
-    let over = definition(&c, i, 1)
+    let over = c.definition(i, 1)
     if over == .absent { return made }
     if over.flag_of() == none { return Steps() }
   }
@@ -587,7 +582,7 @@ positional fn find_woven(p: &Pair, w: &Work, c: &Lir.Code, n: u32) -> bool {
       continue
     }
     if not is_step(i) or i.size != 8 { return false }
-    let had = use(&c, i, 2)
+    let had = c.operand(i, 2)
     var of: u32 in 0..2 = 0
     if had.register() != none {
       if had == carries[1] { of = 1 } else if had != carries[0] { return false }
@@ -601,7 +596,7 @@ positional fn find_woven(p: &Pair, w: &Work, c: &Lir.Code, n: u32) -> bool {
       begun += 1
     }
     if of == 0 { p.one[k] = true } else { p.two[k] = true }
-    let over = definition(&c, i, 1)
+    let over = c.definition(i, 1)
     if let id = over.register() {
       if w.reads.must_get(id) != 1 or w.writes.must_get(id) != 1 { return false }
     }
@@ -632,7 +627,7 @@ positional fn part(w: &Work, p: &Pair, c: &Lir.Code, room: &Supplies.Supply) {
 // Has the difference at [n] be a sum between two `not`, which leave the flags alone.
 positional fn turn_over(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) {
   let i = at(&c, n)
-  let a = use(&c, i, 0)
+  let a = c.operand(i, 0)
   let turned = c.word(&room)
   if a.is_immediate() {
     add(&w, &c, &room, n, Lir.Ins(op = .moves), [turned], [Lir.number(~a.immediate())])
@@ -642,7 +637,7 @@ positional fn turn_over(w: &Work, c: &Lir.Code, room: &Supplies.Supply, n: u32) 
     add(&w, &c, &room, n, Lir.Ins(op = .invert), [turned], [turned])
   }
   set_use(&c, i, 0, turned)
-  let to = definition(&c, i, 0)
+  let to = c.definition(i, 0)
   if to.register() != none {
     let sum = c.word(&room)
     set_definition(&c, i, 0, sum)
@@ -704,11 +699,11 @@ positional fn weave(w: &Work, p: &Pair, c: &Lir.Code, room: &Supplies.Supply) {
 // instruction takes a number.
 positional fn goes_by(c: &Lir.Code, i: Lir.Ins, free: Lir.Arg, of: u32) {
   for k in 0..2u32 {
-    let a = use(&c, i, k)
+    let a = c.operand(i, k)
     if a == .number(0) { set_use(&c, i, k, free) }
   }
   set_use(&c, i, 2, flag(of))
-  if definition(&c, i, 1) != .absent { set_definition(&c, i, 1, flag(of)) }
+  if c.definition(i, 1) != .absent { set_definition(&c, i, 1, flag(of)) }
 }
 
 // ---- The list
@@ -826,6 +821,6 @@ example {
   let turn = c.loop_of(loop)
   at(&c, turn.head).op == .label and at(&c, turn.end).cond == .unequal
   for i in (c.ins.used()[turn.head..turn.end] else []) {
-    if i.op == .overflows { use(&c, i, 2).flag_of() != none and definition(&c, i, 1).flag_of() != none }
+    if i.op == .overflows { c.operand(i, 2).flag_of() != none and c.definition(i, 1).flag_of() != none }
   }
 }

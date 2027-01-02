@@ -23,6 +23,7 @@ import Program
 import SystemErrors
 import Texts
 import Time
+import Views
 
 entry(start: ptr) -> u32 { return unsafe { Program.run(work = address(command), start = start, stack = 1 << 26) } }
 
@@ -132,8 +133,6 @@ positional fn write(b: &Bench, path: [u8], text: [u8]) -> bool {
   return FileSystem.write(path, text, .visible, FileSystem.How(), &b.why)
 }
 
-positional fn has(text: [u8], part: [u8]) -> bool { return Texts.find(text = text, part = part) != none }
-
 // ---- Programs with pipes
 
 struct Talk { child: Children.Child rest: Lists.List(u8) from: u32 number: u32 is_over: bool }
@@ -213,7 +212,7 @@ positional fn client_of(m: &Program.Program, b: &Bench, t: &Talk, words: [u8]) -
     "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"clientInfo\":{\"name\":\"trials\",\"version\":\"1\"}}",
   )
   put(&m, &t, JsonRpc.notification(&m.room, "notifications/initialized", "", .standard) else "")
-  return has(opened, "\"protocolVersion\":\"2025-11-25\"")
+  return Texts.contains(text = opened, part = "\"protocolVersion\":\"2025-11-25\"")
 }
 
 // Asks for [method], and returns the answer. What else comes, such as progress, is passed by.
@@ -272,27 +271,41 @@ positional fn try_messages(m: &Program.Program, b: &Bench) {
   let t = stack(Talk)
   expect(&m, &b, "mcp: the handshake of 2025", client(&m, &b, &t), errors(&m, &b))
   let all = ask(&m, &t, "tools/list", "{}")
-  let are_there = all(for one in tools { has(all, m.room.joined(["{\"name\":\"", one, "\""])) })
+  let are_there = all(for one in tools {
+    Texts.contains(text = all, part = m.room.joined(["{\"name\":\"", one, "\""]))
+  })
   expect(&m, &b, "mcp: all tools", are_there, all)
   let revision = "{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\"}}"
   put(&m, &t, JsonRpc.request(&m.room, "70", "server/discover", revision, .standard) else "")
   let modern = line_of(&m, &t)
-  expect(&m, &b, "mcp: the revision without a handshake", has(modern, "\"supportedVersions\":[\"2026-07-28\""), modern)
+  expect(
+    &m,
+    &b,
+    "mcp: the revision without a handshake",
+    Texts.contains(text = modern, part = "\"supportedVersions\":[\"2026-07-28\""),
+    modern,
+  )
   put(&m, &t, "{\"jsonrpc\":")
   let cut = line_of(&m, &t)
-  expect(&m, &b, "mcp: no JSON", has(cut, "-32700"), cut)
+  expect(&m, &b, "mcp: no JSON", Texts.contains(text = cut, part = "-32700"), cut)
   put(&m, &t, [0xFF, 0xFE, '{'])
   let bytes = line_of(&m, &t)
-  expect(&m, &b, "mcp: no UTF-8", has(bytes, "-32700"), bytes)
+  expect(&m, &b, "mcp: no UTF-8", Texts.contains(text = bytes, part = "-32700"), bytes)
   let long: &[u8] = m.room.zeros(3 << 20)
-  for k in 0..length(long) { long[k] = 'a' }
+  Views.fill(to = long, value = 'a')
   put(&m, &t, long)
   let most = line_of(&m, &t)
-  expect(&m, &b, "mcp: a message of 3 MiB", has(most, "longer than"), most)
+  expect(&m, &b, "mcp: a message of 3 MiB", Texts.contains(text = most, part = "longer than"), most)
   let none_such = ask(&m, &t, "tools/call", "{\"name\":\"exce\",\"arguments\":{}}")
-  expect(&m, &b, "mcp: a tool that is not there", has(none_such, "is it `exec`?"), none_such)
+  expect(&m, &b, "mcp: a tool that is not there", Texts.contains(text = none_such, part = "is it `exec`?"), none_such)
   let misspelt = call(&m, &t, "start", "\"paht\":\"worlds/slice\"")
-  expect(&m, &b, "mcp: an argument that is not there", has(misspelt, "is it `paths`?"), misspelt)
+  expect(
+    &m,
+    &b,
+    "mcp: an argument that is not there",
+    Texts.contains(text = misspelt, part = "is it `paths`?"),
+    misspelt,
+  )
   expect(&m, &b, "mcp: it ends with its client", close(&t) == 0, errors(&m, &b))
 }
 
@@ -321,16 +334,33 @@ positional fn try_code(m: &Program.Program, b: &Bench) {
   let made = call(&m, &t, "edit", m.room.joined([where, text(&m, "edits", both)]))
   let in_shop = FileSystem.read_whole(first, &m.room, &b.why) else ""
   let in_till = FileSystem.read_whole(second, &m.room, &b.why) else ""
-  let is_made = is_done(made) and has(made, "nothing new is wrong") and has(in_till, "fn twice(")
-  let is_kept = has(in_shop, "/// What [n] things cost.\nexport fn price(n: u32) -> u32 { return n / 3 }")
+  let is_made = is_done(made)
+      and Texts.contains(text = made, part = "nothing new is wrong")
+      and Texts.contains(text = in_till, part = "fn twice(")
+  let is_kept = Texts.contains(
+    text = in_shop,
+    part = "/// What [n] things cost.\nexport fn price(n: u32) -> u32 { return n / 3 }",
+  )
   expect(&m, &b, "code: an edit of two files", is_made and is_kept, made)
   let late = call(&m, &t, "edit", m.room.joined([where, text(&m, "edits", both)]))
-  expect(&m, &b, "code: the same edit is refused once it is made", has(late, "has another code"), late)
+  expect(
+    &m,
+    &b,
+    "code: the same edit is refused once it is made",
+    Texts.contains(text = late, part = "has another code"),
+    late,
+  )
   let mixed = "=== add to Shop\nconst more: u32 = 1\n=== remove Till.nobody 00000000\n"
   let none_made = call(&m, &t, "edit", m.room.joined([where, text(&m, "edits", mixed)]))
   let is_same = in_shop == (FileSystem.read_whole(first, &m.room, &b.why) else "")
       and in_till == (FileSystem.read_whole(second, &m.room, &b.why) else "")
-  expect(&m, &b, "code: one bad edit stops all", is_same and has(none_made, "No files changed"), none_made)
+  expect(
+    &m,
+    &b,
+    "code: one bad edit stops all",
+    is_same and Texts.contains(text = none_made, part = "No files changed"),
+    none_made,
+  )
   try_cut(&m, &b, &t)
   expect(&m, &b, "code: it ends with its client", close(&t) == 0, errors(&m, &b))
 }
@@ -343,7 +373,7 @@ positional fn try_cut(m: &Program.Program, b: &Bench, t: &Talk) {
   expect(&m, &b, "code: a command that takes long", member(long, "/status") == "\"pending\"", long)
   let id = member(long, "/operation")
   let cut = call(&m, &t, "wait", m.room.joined(["\"operation\":", id, ",\"cancel\":true"]))
-  let is_told = member(cut, "/status") == "\"unknown\"" and has(cut, "it was cut off")
+  let is_told = member(cut, "/status") == "\"unknown\"" and Texts.contains(text = cut, part = "it was cut off")
   expect(&m, &b, "code: one that is cut off was not refused", is_told, cut)
   // Cut off as soon as it is asked for, it may have no process yet. None goes on, whichever comes first.
   var over: u32 = 0
@@ -368,7 +398,7 @@ positional fn try_worlds(m: &Program.Program, b: &Bench) {
   let run = call(&m, &t, "start", "\"paths\":[\"worlds/harbor\"],\"paused\":true,\"seed\":\"7\"")
   expect(&m, &b, "start", is_done(run) and member(run, "/worlds/1/paused") == "true", run)
   let own = call(&m, &t, "describe", "\"world\":\"tide\"")
-  expect(&m, &b, "describe: what a world exports", has(own, "cast(size: u32 in 1..=20)"), own)
+  expect(&m, &b, "describe: what a world exports", Texts.contains(text = own, part = "cast(size: u32 in 1..=20)"), own)
   let read = lines(&m, &t, "Boats.hold")
   expect(&m, &b, "read a field", is_done(read) and member(read, "/lines/0/value") == "0", read)
   let script = lines(&m, &t, "resume\nat(30, tide.cast(size = 20))\nwait(until = 40, world = tide)\nTide.fish")
@@ -379,16 +409,23 @@ positional fn try_worlds(m: &Program.Program, b: &Bench) {
       and member(script, "/lines/3/tick") == "40"
   expect(&m, &b, "a script: at a tick, then the next", settles, script)
   let range = lines(&m, &t, "tide.cast(size = 21)")
-  expect(&m, &b, "a number out of its range is refused as in a source", has(range, "error R015"), range)
+  expect(
+    &m,
+    &b,
+    "a number out of its range is refused as in a source",
+    Texts.contains(text = range, part = "error R015"),
+    range,
+  )
   let meant = lines(&m, &t, "tide.kast(size = 1)")
-  expect(&m, &b, "a name that is not there", has(meant, "is it `cast`?"), meant)
+  expect(&m, &b, "a name that is not there", Texts.contains(text = meant, part = "is it `cast`?"), meant)
   let over = lines(&m, &t, "at(1, tide.cast(size = 2))\nTide.fish")
-  let ends = has(over, "that tick") and has(over, "a line before it was refused")
+  let ends = Texts.contains(text = over, part = "that tick")
+      and Texts.contains(text = over, part = "a line before it was refused")
   expect(&m, &b, "an operation ends at what is refused", ends, over)
   let log = lines(&m, &t, "log(20)")
-  expect(&m, &b, "the log", has(log, "accepted 0"), log)
+  expect(&m, &b, "the log", Texts.contains(text = log, part = "accepted 0"), log)
   let still = call(&m, &t, "capture", "")
-  expect(&m, &b, "no picture without a window", has(still, "no window"), still)
+  expect(&m, &b, "no picture without a window", Texts.contains(text = still, part = "no window"), still)
   let late = call(&m, &t, "exec", "\"lines\":\"wait 60\\nTide.fish\",\"wait_ms\":0")
   expect(&m, &b, "a call that outlasts its client", member(late, "/status") == "\"pending\"", late)
   let id = member(late, "/operation")
@@ -396,7 +433,13 @@ positional fn try_worlds(m: &Program.Program, b: &Bench) {
   expect(&m, &b, "wait gets the rest", is_done(rest) and member(rest, "/lines/1/value") != "", rest)
   let long = call(&m, &t, "exec", "\"lines\":\"wait 100000\\nTide.fish\",\"wait_ms\":0")
   let ended = call(&m, &t, "wait", m.room.joined(["\"operation\":", member(long, "/operation"), ",\"cancel\":true"]))
-  expect(&m, &b, "an operation can be ended", has(ended, "somebody ended the operation"), ended)
+  expect(
+    &m,
+    &b,
+    "an operation can be ended",
+    Texts.contains(text = ended, part = "somebody ended the operation"),
+    ended,
+  )
   let stopped = call(&m, &t, "stop", m.room.joined(["\"run\":", member(run, "/run")]))
   expect(&m, &b, "stop", is_done(stopped) and member(stopped, "/code") == "0", stopped)
   let pastures = call(&m, &t, "start", "\"paths\":[\"worlds/meadow\"],\"seed\":\"7\"")
@@ -411,9 +454,9 @@ positional fn try_worlds(m: &Program.Program, b: &Bench) {
   let sheep_there = lines(&m, &t, "west.Meadow.flock[0].hop")
   expect(&m, &b, "a member of one of many", member(sheep_there, "/lines/0/value") == "0", sheep_there)
   let nobody = lines(&m, &t, "west.Meadow.flock[4000].hop")
-  expect(&m, &b, "a place where nobody is", has(nobody, "nobody is at this place now"), nobody)
+  expect(&m, &b, "a place where nobody is", Texts.contains(text = nobody, part = "nobody is at this place now"), nobody)
   let gone = call(&m, &t, "start", "\"paths\":[\"src/std/text\"]")
-  expect(&m, &b, "sources without a world do not start", has(gone, "no world declared"), gone)
+  expect(&m, &b, "sources without a world do not start", Texts.contains(text = gone, part = "no world declared"), gone)
   let _ = close(&t)
 }
 
@@ -451,7 +494,13 @@ positional fn counted(m: &Program.Program, b: &Bench, name: [u8], ticks: [u8], o
 // Which asker gets which row of a function (`tests/rows`).
 positional fn try_rows(m: &Program.Program, b: &Bench) {
   let guests = counted(&m, &b, "guests", "3000", "guests", "--fresh\0")
-  expect(&m, &b, "rows: a guest waits at two functions of a house", has(guests, "Street.done = 12"), guests)
+  expect(
+    &m,
+    &b,
+    "rows: a guest waits at two functions of a house",
+    Texts.contains(text = guests, part = "Street.done = 12"),
+    guests,
+  )
   let whole = behind(counted(&m, &b, "fall", "100", "fall", "--fresh\0"), "falls tick 100, state ")
   let failed = behind(counted(&m, &b, "fall", "130", "fall", "--fresh\0"), "falls tick 100, state ")
   let is_back = whole != "" and whole == failed
@@ -585,7 +634,7 @@ positional fn changed(m: &Program.Program, b: &Bench, t: &Talk, path: [u8], by: 
   if not write(&b, path, m.room.joined([text[0..at], by.to, rest])) { return "cannot write" }
   let began = Time.timer()
   var said: [u8] = ""
-  while not has(said, by.value) and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
+  while not Texts.contains(text = said, part = by.value) and Time.timer().since(began).whole_seconds() < 10 bound 2000 {
     Time.pause(Durations.milliseconds(20))
     put(&m, &t, by.line)
     said = line_of(&m, &t)
@@ -623,7 +672,13 @@ positional fn try_edits_again(m: &Program.Program, b: &Bench) {
     Change(from = "n = 2", to = "n = 3", line = "Marked.n", value = "\"value\":3")
   ]) {
     let said = changed(&m, &b, &t, path, one)
-    expect(&m, &b, m.room.joined(["a save after another: ", one.to]), is_written and has(said, one.value), said)
+    expect(
+      &m,
+      &b,
+      m.room.joined(["a save after another: ", one.to]),
+      is_written and Texts.contains(text = said, part = one.value),
+      said,
+    )
   }
   put(&m, &t, "quit")
   let _ = close(&t)
@@ -664,7 +719,7 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
         &m,
         &b,
         m.room.joined(["late: ", step.line, " after an edit ", (more[0..7] else "")]),
-        has(said, step.value),
+        Texts.contains(text = said, part = step.value),
         said,
       )
     }
@@ -684,7 +739,9 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
       &b.why,
     )
         else ""
-    let is_quiet = has(told, "failed") and not has(told, "NOD31") and not has(told, "NOD39")
+    let is_quiet = Texts.contains(text = told, part = "failed")
+        and not Texts.contains(text = told, part = "NOD31")
+        and not Texts.contains(text = told, part = "NOD39")
     expect(&m, &b, m.room.joined(["late: nobody else is blamed ", (more[0..7] else "")]), is_quiet, told)
   }
   // Players that go over from world to world, worlds that a question starts and that rest, and a save that goes on.
@@ -704,7 +761,13 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
       &b.why,
     )
         else ""
-    expect(&m, &b, m.room.joined(["late: each tick twice: ", one.says]), code == 0 and not has(told, "NOD39"), told)
+    expect(
+      &m,
+      &b,
+      m.room.joined(["late: each tick twice: ", one.says]),
+      code == 0 and not Texts.contains(text = told, part = "NOD39"),
+      told,
+    )
   }
   // Its ticks run once, and nobody may take that for a proof.
   let t = stack(Talk)
@@ -723,7 +786,13 @@ positional fn try_late(m: &Program.Program, b: &Bench) {
     &b.why,
   )
       else ""
-  expect(&m, &b, "late: a world without room for that says so", has(told, "its ticks do not run twice"), told)
+  expect(
+    &m,
+    &b,
+    "late: a world without room for that says so",
+    Texts.contains(text = told, part = "its ticks do not run twice"),
+    told,
+  )
   // Its saves and its state take 500 MB.
   let is_gone = FileSystem.remove_all(out, &m.room, &b.why)
   expect(&m, &b, "late: what that world left is taken away", is_gone, b.why.path)
@@ -799,12 +868,20 @@ positional fn try_sessions(m: &Program.Program, b: &Bench) {
   let first = member(call(&m, &one, "start", "\"paths\":[\"worlds/slice\"]"), "/run")
   let second = member(call(&m, &other, "start", "\"paths\":[\"worlds/slice\"]"), "/run")
   let all = call(&m, &one, "worlds", "")
-  let is_apart = first != second and has(all, m.room.joined(["\"run\":", first, ","])) and not has(all, second)
+  let is_apart = first != second
+      and Texts.contains(text = all, part = m.room.joined(["\"run\":", first, ","]))
+      and not Texts.contains(text = all, part = second)
   expect(&m, &b, "two sessions: neither sees the run of the other", is_apart, all)
   let stop = call(&m, &other, "stop", m.room.joined(["\"run\":", first]))
-  expect(&m, &b, "two sessions: neither stops the run of the other", has(stop, "did not start"), stop)
+  expect(
+    &m,
+    &b,
+    "two sessions: neither stops the run of the other",
+    Texts.contains(text = stop, part = "did not start"),
+    stop,
+  )
   let asked = call(&m, &other, "exec", m.room.joined(["\"lines\":\"shape.pos\",\"run\":", first]))
-  expect(&m, &b, "two sessions: nor asks it", has(asked, "no such run"), asked)
+  expect(&m, &b, "two sessions: nor asks it", Texts.contains(text = asked, part = "no such run"), asked)
   let _ = close(&one)
   let still = lines(&m, &other, "shape.pos")
   expect(&m, &b, "two sessions: one goes on when the other ends", is_done(still), still)
@@ -856,8 +933,7 @@ positional fn try_channels(m: &Program.Program, b: &Bench) {
 
 // The word behind [front] in [of].
 positional fn behind(of: [u8], front: [u8]) -> [u8] {
-  let at = Texts.find(text = of, part = front) else { return "" }
-  let rest = of[at + length(front)..]
+  let rest = part_behind(of, front)
   let end = first_position(for c in rest where c == ' ' or c == ',' or c == '\n' or c == '\r') else length(rest)
   return rest[0..end] else ""
 }
@@ -867,7 +943,9 @@ positional fn tide_recording(log: [u8]) -> [u8] {
   let all = stack(Texts.Cursor(rest = log))
   while all.rest != "" bound greatest(u32) {
     let line = all.read_part('\n')
-    if has(line, "world tide") and has(line, "recorded ") { return line }
+    if Texts.contains(text = line, part = "world tide") and Texts.contains(text = line, part = "recorded ") {
+      return line
+    }
   }
   return ""
 }
@@ -900,7 +978,7 @@ positional fn try_replay(m: &Program.Program, b: &Bench) {
       &m,
       &b,
       "replay: nobody at the console, the same state",
-      states[k] != "" and has(used, m.room.joined(["state ", states[k]])),
+      states[k] != "" and Texts.contains(text = used, part = m.room.joined(["state ", states[k]])),
       m.room.joined([states[k], "\n       ", used]),
     )
   }
@@ -957,8 +1035,8 @@ positional fn try_ends(m: &Program.Program, b: &Bench) {
     let said = m.room.copy(t.rest.used())
     let code = close(&t)
     let told = m.room.joined([said, errors(&m, &b)])
-    let is_right = if k == 0 then code == 0 and not has(told, "stopped after")
-        else code == 1 and has(told, if k == 1 then "stopped after tick 19" else "`much`")
+    let is_right = if k == 0 then code == 0 and not Texts.contains(text = told, part = "stopped after")
+        else code == 1 and Texts.contains(text = told, part = if k == 1 then "stopped after tick 19" else "`much`")
     let name = if k == 0 then "ends: a world that comes to its ticks ends with 0"
         else if k == 1 then "ends: one that a fault stops before them ends with 1, and says so"
         else "ends: one with an error in its source ends with 1, and waits for nobody"
@@ -980,10 +1058,16 @@ positional fn try_memory(m: &Program.Program, b: &Bench) {
   while not t.is_over unbounded { let _ = line_of(&m, &t) }
   let code = close(&t)
   let said = errors(&m, &b)
-  let is_told = has(said, "memory after read: ")
-      and has(said, "\nmemory after check: ")
-      and has(said, "\nmemory after link: ")
-  expect(&m, &b, "memory: a check tells it after each phase", code == 0 and is_told and not has(said, "trace: "), said)
+  let is_told = Texts.contains(text = said, part = "memory after read: ")
+      and Texts.contains(text = said, part = "\nmemory after check: ")
+      and Texts.contains(text = said, part = "\nmemory after link: ")
+  expect(
+    &m,
+    &b,
+    "memory: a check tells it after each phase",
+    code == 0 and is_told and not Texts.contains(text = said, part = "trace: "),
+    said,
+  )
   let named = part_behind(said, "that was in the phase `")
   let phase = named[0..(first_position(for c in named where c == '`') else 0)] else ""
   let line = part_behind(said, m.room.joined(["memory after ", phase, ": "]))
@@ -1018,7 +1102,13 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   let _ = client(&m, &b, &next)
   let id = member(late, "/operation")
   let all = call(&m, &next, "worlds", "")
-  expect(&m, &b, "a lost session: the next one finds the operation", id != "" and has(all, id), all)
+  expect(
+    &m,
+    &b,
+    "a lost session: the next one finds the operation",
+    id != "" and Texts.contains(text = all, part = id),
+    all,
+  )
   let rest = call(&m, &next, "wait", m.room.joined(["\"operation\":", id]))
   expect(&m, &b, "a lost session: and what it came to", is_done(rest), rest)
   var is_gone = false
@@ -1041,9 +1131,9 @@ positional fn try_loss(m: &Program.Program, b: &Bench) {
   let _ = client(&m, &b, &last)
   let says = "these worlds speak version 1 of the console"
   let seen = call(&m, &last, "worlds", "")
-  expect(&m, &b, "another version: `worlds` says so", is_there and has(seen, says), seen)
+  expect(&m, &b, "another version: `worlds` says so", is_there and Texts.contains(text = seen, part = says), seen)
   let told = lines(&m, &last, "Tide.fish")
-  expect(&m, &b, "another version: a line is refused at once", has(told, says), told)
+  expect(&m, &b, "another version: a line is refused at once", Texts.contains(text = told, part = says), told)
   let _ = close(&last)
   put(&m, &node, "quit")
   let _ = close(&node)
@@ -1060,7 +1150,8 @@ positional fn try_pictures(m: &Program.Program, b: &Bench) {
     let all = ask(&m, &t, "tools/call", "{\"name\":\"capture\",\"arguments\":{\"tick\":120}}")
     let file = member(all, "/result/structuredContent/lines/0/value/file")
     names[k] = file[sat(length(file) - 20)..]
-    let is_picture = has(member(all, "/result/content/1/data"), "\"iVBORw0KGgo") and has(file, "slice-120-")
+    let is_picture = Texts.contains(text = member(all, "/result/content/1/data"), part = "\"iVBORw0KGgo")
+        and Texts.contains(text = file, part = "slice-120-")
     expect(&m, &b, "a picture of a tick", is_picture, m.room.joined([run, all]))
     let _ = close(&t)
   }
@@ -1131,8 +1222,14 @@ positional fn try_results(m: &Program.Program, b: &Bench) {
   let one = "{\"pass\":\"Telling.one\",\"elements\":1,\"words\":2,\"values\":[98304,0],\"why\":\"\"}"
   let big = "{\"pass\":\"Telling.big\",\"elements\":1000,\"words\":1,\"values\":[],\"why\":\"too large to be told\"}"
   expect(&m, &b, "results: a world for them", is_written, path)
-  expect(&m, &b, "results: what small compute passes gave on the card", has(results, few) and has(results, one), said)
-  expect(&m, &b, "results: a large one says why it is not told", has(results, big), said)
+  expect(
+    &m,
+    &b,
+    "results: what small compute passes gave on the card",
+    Texts.contains(text = results, part = few) and Texts.contains(text = results, part = one),
+    said,
+  )
+  expect(&m, &b, "results: a large one says why it is not told", Texts.contains(text = results, part = big), said)
   let _ = close(&t)
 }
 
@@ -1152,10 +1249,16 @@ positional fn try_pictures_again(m: &Program.Program, b: &Bench) {
   for nth in stack(["first", "second"]) {
     let by_tool = lines(&m, &t, "step(1) capture")
     let name = m.room.joined(["a picture with results, the ", nth, " by the tool"])
-    expect(&m, &b, name, is_written and has(by_tool, "Telling.one"), by_tool)
+    expect(&m, &b, name, is_written and Texts.contains(text = by_tool, part = "Telling.one"), by_tool)
     put(&m, &typed, "step(1) capture")
     let by_line = line_of(&m, &typed)
-    expect(&m, &b, m.room.joined(["the same as a line, the ", nth]), has(by_line, "Telling.one"), by_line)
+    expect(
+      &m,
+      &b,
+      m.room.joined(["the same as a line, the ", nth]),
+      Texts.contains(text = by_line, part = "Telling.one"),
+      by_line,
+    )
   }
   put(&m, &typed, "quit")
   let _ = close(&typed)
@@ -1209,8 +1312,14 @@ positional fn try_counts(m: &Program.Program, b: &Bench) {
   let moved = "{\"pass\":\"Tallying.moved\",\"elements\":1,\"words\":3,\"values\":[7,6,7],\"why\":\"\"}"
   let theirs = "{\"pass\":\"Tallying.theirs\",\"elements\":1,\"words\":2,\"values\":[66,66],\"why\":\"\"}"
   expect(&m, &b, "counts: a world for them", is_written, path)
-  expect(&m, &b, "counts: what passes counted on the card", has(results, own) and has(results, moved), said)
-  expect(&m, &b, "counts: what a pass counted of an input", has(results, theirs), said)
+  expect(
+    &m,
+    &b,
+    "counts: what passes counted on the card",
+    Texts.contains(text = results, part = own) and Texts.contains(text = results, part = moved),
+    said,
+  )
+  expect(&m, &b, "counts: what a pass counted of an input", Texts.contains(text = results, part = theirs), said)
   let _ = close(&t)
 }
 
@@ -1236,7 +1345,13 @@ positional fn try_shader(m: &Program.Program, b: &Bench, folder: [u8], module: [
     "]"
   ])
   let name = m.room.joined(["steps: a shader and a tick come to the same in the ", folder, " ones"])
-  expect(&m, &b, name, has(results, told), if results == "" then m.room.joined([run, all]) else results)
+  expect(
+    &m,
+    &b,
+    name,
+    Texts.contains(text = results, part = told),
+    if results == "" then m.room.joined([run, all]) else results,
+  )
   let _ = close(&t)
 }
 

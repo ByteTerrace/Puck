@@ -9,6 +9,7 @@ import Os
 import Sha1
 import Texts
 import Views
+import WebSockets
 
 // What a page says that only it can know, and what the answer proves by it (§1.3).
 const guid: [u8] = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -49,9 +50,7 @@ export positional fn serve(c: &HttpConnections.Connection, h: &HttpConnections.H
   let port = Texts.parse_u64(text = Texts.nth_part(Texts.nth_part(query, '=', 1), '&', 0)) else 0
   if port == 0 or port > 65535 { return 400 }
   let place = unsafe { stack(16) }
-  unsafe { store(u16, place, 2) }
-  unsafe { store(u16, place + 2, bswap(u16(port))) }
-  unsafe { store(u32, place + 4, if near then bswap(0x7F000001u32) else 0) }
+  unsafe { HttpConnections.write_place(place, if near then 0x7F000001 else 0, u32(port)) }
   let datagrams = unsafe { Os.open_datagrams(at = place) }
   if datagrams == 0 { return 503 }
   let answer = stack([u8; 28])
@@ -73,12 +72,6 @@ positional fn is_near(host: [u8]) -> bool {
 
 // ---- Frames (§5)
 
-const text_frame: u8 = 1
-const datagram_frame: u8 = 2
-const close_frame: u8 = 8
-const ping_frame: u8 = 9
-const pong_frame: u8 = 10
-
 // Why a connection ends (§7.4.1).
 const goes_away: u32 = 1001
 const breaks_rules: u32 = 1002
@@ -86,69 +79,15 @@ const wrong_type: u32 = 1003
 const no_datagram: u32 = 1008
 const too_long: u32 = 1009
 
-// How far the front of a frame has come: some of it is missing, it is all there, or no page may send this.
-enum Reading: u8 { waits = 0 read = 1 wrong = 2 }
-
-// What stands before the bytes of a frame from a page. [front] counts it with the mask, which are its last four bytes.
-struct Front {
-  reading: Reading = .waits
-  ends: bool = false           // whether this is the last frame of a message
-  kind: u8 in 0..16 = 0        // 0 goes on with a message
-  front: u64 in 0..=14 = 0
-  long: u64 = 0
-}
-
-// Reads the front of the frame that [bytes] begins with. The length is told before the mask has come, so a frame that is
-// too long is refused at once.
-positional fn read_front(bytes: [u8]) -> Front {
-  let wrong = Front(reading = .wrong)
-  if length(bytes) < 2 { return Front() }
-  let ends = bytes[0] & 0x80 != 0
-  let kind = bytes[0] & 15
-  // No extension was agreed on, so these bits mean nothing. A page has to mask what it sends.
-  if bytes[0] & 0x70 != 0 or bytes[1] & 0x80 == 0 { return wrong }
-  if (kind > datagram_frame and kind < close_frame) or kind > pong_frame { return wrong }
-  let short = u64(bytes[1] & 127)
-  if kind >= close_frame and (not ends or short > 125) { return wrong }
-  // A length has the fewest bytes that hold it, the highest first.
-  if short < 126 { return Front(reading = .read, ends = ends, kind = kind, front = 6, long = short) }
-  if short == 126 {
-    if length(bytes) < 4 { return Front() }
-    let long = u64(bswap(load(u16, bytes[2..4])))
-    return if long < 126 then wrong else Front(reading = .read, ends = ends, kind = kind, front = 8, long = long)
-  }
-  if length(bytes) < 10 { return Front() }
-  let long = bswap(load(u64, bytes[2..10]))
-  if long < 65536 or long >> 63 != 0 { return wrong }
-  return Front(reading = .read, ends = ends, kind = kind, front = 14, long = long)
-}
-
-// Writes the front of a whole message for a page, which has no mask. Returns how many bytes that are.
-positional fn write_front(out: &[u8; 10], kind: u8, long: u64) -> u64 in 2..=10 {
-  out[0] = 0x80 | kind
-  if long < 126 {
-    out[1] = wrap(long)
-    return 2
-  }
-  if long < 65536 {
-    out[1] = 126
-    store(u16, out[2..4], bswap(u16(long)))
-    return 4
-  }
-  out[1] = 127
-  store(u64, out[2..10], bswap(long))
-  return 10
-}
-
 // The front that [digits] spell. Digits that cannot be read give one that no example expects.
-positional fn front_of(digits: [u8]) -> Front {
+positional fn front_of(digits: [u8]) -> WebSockets.Front {
   let bytes = stack([u8; 16])
-  let own = &bytes[0..length(digits) / 2] else { return Front(reading = .read) }
-  return if Texts.read_hex(text = digits, to = own) then read_front(own) else Front(reading = .read)
+  let own = &bytes[0..length(digits) / 2] else { return WebSockets.Front(reading = .read) }
+  return if Texts.read_hex(text = digits, to = own) then WebSockets.read(own) else WebSockets.Front(reading = .read)
 }
 positional fn front_is(digits: [u8], long: u64) -> bool {
   let f = front_of(digits)
-  return f.reading == .read and f.ends and f.kind == datagram_frame and f.long == long
+  return f.reading == .read and f.ends and f.kind == .bytes and f.count == long
 }
 
 // Each class of lengths at its edges, from a page.
@@ -156,14 +95,14 @@ example {
   front_is("8280", 0) and front_is("82fd", 125)
   front_is("82fe007e", 126) and front_is("82feffff", 65535)
   front_is("82ff0000000000010000", 65536)
-  front_of("82fe007e").front == 8 and front_of("82ff0000000000010000").front == 14
+  front_of("82fe007e").size == 8 and front_of("82ff0000000000010000").size == 14
 }
 
 // What is not there yet, and what no page may send: a longer length than needed or with its highest bit, no mask, a bit
 // of an extension, an unknown kind, and a close or a ping in parts or with more than 125 bytes.
 example {
-  let waits = Reading.waits
-  let wrong = Reading.wrong
+  let waits = WebSockets.Reading.waits
+  let wrong = WebSockets.Reading.wrong
   front_of("").reading == waits and front_of("82").reading == waits
   front_of("82fe00").reading == waits and front_of("82ff00000000000100").reading == waits
   front_of("82fe007d").reading == wrong
@@ -177,7 +116,7 @@ example {
 positional fn writes(long: u64, digits: [u8]) -> bool {
   let out = stack([u8; 10])
   let bytes = stack([u8; 10])
-  let count = write_front(out, datagram_frame, long)
+  let count = u64(WebSockets.write(.bytes, long, out))
   return length(digits) == count * 2
       and Texts.read_hex(text = digits, to = &bytes[0..count])
       and out[0..count] == bytes[0..count]
@@ -205,10 +144,10 @@ const most: u64 = 4096
 // What has come of a message whose frames are not all there.
 struct Message { goes_on: bool = false count: u64 in 0..=most_message = 0 bytes: [u8; most_message] }
 
-positional fn send_control(c: &HttpConnections.Connection, kind: u8, bytes: [u8]) -> bool {
+positional fn send_control(c: &HttpConnections.Connection, kind: WebSockets.Kind, bytes: [u8]) -> bool {
   let w = stack(Texts.Writer(to = stack([u8; 135])))
   let front = stack([u8; 10])
-  w.write(front[0..write_front(front, kind, min(length(bytes), 125))])
+  w.write(front[0..WebSockets.write(kind, min(length(bytes), 125), front)])
   w.write(bytes[0..125] else bytes)
   return c.send(w.shortened())
 }
@@ -216,8 +155,8 @@ positional fn send_control(c: &HttpConnections.Connection, kind: u8, bytes: [u8]
 // Says why this end closes. The caller then ends the connection, and reads nothing more from it.
 positional fn end(c: &HttpConnections.Connection, code: u32 in 1000..5000) {
   let bytes = stack([u8; 2])
-  store(u16, bytes, bswap(u16(code)))
-  let _ = send_control(&c, close_frame, bytes)
+  Views.write_big_number(bytes, 0, 2, u16(code))
+  let _ = send_control(&c, .close, bytes)
 }
 
 // Takes one whole frame, already without its mask. Returns the reason to end the connection, from 1000 on, or 0.
@@ -225,14 +164,14 @@ positional fn take(
   c: &HttpConnections.Connection,
   datagrams: u64,
   m: &Message,
-  f: Front,
+  f: WebSockets.Front,
   bytes: [u8],
 ) -> u32 in 0..5000 {
-  if f.kind == ping_frame { return if send_control(&c, pong_frame, bytes) then 0 else goes_away }
-  if f.kind == pong_frame { return 0 }
-  if f.kind == text_frame { return wrong_type }
+  if f.kind == .ping { return if send_control(&c, .pong, bytes) then 0 else goes_away }
+  if f.kind == .pong { return 0 }
+  if f.kind == .text { return wrong_type }
   // A message in parts begins with its kind, and all parts behind it have none.
-  if (f.kind == 0) != m.goes_on { return breaks_rules }
+  if (f.kind == .more) != m.goes_on { return breaks_rules }
   if not m.goes_on { m.count = 0 }
   let at = m.count
   if length(bytes) > most_message - at { return too_long }
@@ -272,7 +211,7 @@ positional fn carry(c: &HttpConnections.Connection, datagrams: u64) {
       let long = u64(got) + 6
       unsafe { store(u32, out[10..14], load(u32, from + 4)) }
       unsafe { store(u16, out[14..16], load(u16, from + 2)) }
-      let some = write_front(front, datagram_frame, long)
+      let some = u64(WebSockets.write(.bytes, long, front))
       Views.copy(to = &out[10 - some..10], from = front[0..some])
       if not c.send(out[10 - some..10 + long]) { return }
     }
@@ -285,28 +224,28 @@ positional fn carry(c: &HttpConnections.Connection, datagrams: u64) {
     var at: u64 = 0
     while true bound most {
       let rest = room[at..count] else { break }
-      let f = read_front(rest)
+      let f = WebSockets.read(rest)
       if f.reading == .waits { break }
       if f.reading == .wrong {
         end(&c, breaks_rules)
         return
       }
       // Nothing that is longer than this can be a datagram, so it is not waited for.
-      if f.long > most_message {
+      if f.count > most_message {
         end(&c, too_long)
         return
       }
-      let next = at + f.front + f.long
+      let next = at + f.size + f.count
       if next > count { break }
-      let bytes = &room[at + f.front..next] else { return }
+      let bytes = &room[at + f.size..next] else { return }
       let mask = stack([u8; 4])
-      for i in 0..4 { mask[i] = room[at + f.front - 4 + i] else 0 }
-      for i in 0..length(bytes) { bytes[i] = bytes[i] ^ mask[i & 3] }
-      if f.kind == close_frame {
+      for i in 0..4 { mask[i] = room[at + f.size - 4 + i] else 0 }
+      WebSockets.unmask(mask, bytes)
+      if f.kind == .close {
         // The answer has the same reason, or none if there was none.
-        let code = if length(bytes) >= 2 then u32(bswap(load(u16, bytes[0..2]))) else 0
+        let code = if length(bytes) >= 2 then u32(Views.read_big_number(bytes, 0, 2, 0u16)) else 0
         if length(bytes) == 0 {
-          let _ = send_control(&c, close_frame, "")
+          let _ = send_control(&c, .close, "")
         } else {
           end(&c, if is_reason(code) then clamp(code, 1000, 4999) else breaks_rules)
         }

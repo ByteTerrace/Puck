@@ -7,6 +7,7 @@
 /// [sort_places] to avoid a second buffer of large elements.
 module Sorts
 import Multipliers
+import PriorityQueues
 import Views
 
 // ---- Comparison sorting
@@ -224,7 +225,7 @@ property(ranks: u32 in 0..6561, n: u32 in 0..=8) {
 example {
   // Interleave two ranks across the entire index buffer.
   let items = stack([u32; most_places])
-  for i in 0..most_places { items[i] = i }
+  Views.count_up(to = items)
   sort_places(items = items, less = (a, b) { a % 2 < b % 2 })
   for i in 0..most_places / 2 {
     items[i] == 2 * i and items[i + most_places / 2] == 2 * i + 1
@@ -324,32 +325,10 @@ workload(n: u32 in 1..=1000, seed: u64) {
   )
 }
 
-// Lets what stands at [at] of [heap] down to where no one below it comes behind it. It goes to the end of the path of
-// the greater ones first and then back up, which takes one comparison a level and not two, since what is moved down
-// mostly belongs near the end.
+// Lets what stands at [at] of [heap] down to where no one below it comes behind it: the heap of [PriorityQueues] by the
+// rule turned round, so that the greatest is in front.
 positional fn sift(heap: &[u32], at: u64, is_before: fn(a: u64, b: u64) -> bool) {
-  let item = heap[at] else { return }
-  var hole = at
-  while hole < length(heap) / 2 bound 64 {
-    var child = 2 * hole + 1
-    var greater = heap[child] else 0
-    if let second = heap[child + 1] {
-      if is_before(a = greater, b = second) {
-        child += 1
-        greater = second
-      }
-    }
-    heap[hole] = greater
-    hole = child
-  }
-  while hole > at bound 64 {
-    let up = (hole - 1) / 2
-    let parent = heap[up] else { break }
-    if not is_before(a = parent, b = item) { break }
-    heap[hole] = parent
-    hole = up
-  }
-  heap[hole] = item
+  PriorityQueues.sift_down(heap, at, (a, b) { is_before(a = u64(b), b = u64(a)) })
 }
 
 // A record too large to pass in registers, in which every lane tells which record it is.
@@ -978,16 +957,14 @@ fn cut_of(from: [T], middle: u64, before: fn(a: T, b: T) -> bool) -> u64 where T
   let right = sat(length(from) - middle)
   // The right run is no longer than the left, so the lower half needs at least this many left elements.
   let least = sat(half - right)
-  var cut = least
-  var past = min(half, middle)
-  while cut < past bound bits(u64) {
-    let place = cut + (past - cut) / 2
-    // Compare against the complementary right index. A tie gives the left element the last available place in the
-    // lower half.
-    let other = from[wrap(middle + half - 1 - place)] else { return 0 }
-    let one = from[place] else { return 0 }
-    if before(a = other, b = one) { past = place } else { cut = place + 1 }
-  }
+  // Compare against the complementary right index. A tie gives the left element the last available place in the lower
+  // half. Both places lie in [from] wherever the range of places is not empty.
+  let cut = sat(least + Views.partition_of(count = sat(min(half, middle) - least), before = (at) {
+        let place = wrap(least + at)
+        if let other = from[wrap(middle + half - 1 - place)]
+            then (if let one = from[place] then not before(a = other, b = one) else false)
+            else false
+      }))
   let fourth = right / 4
   return if cut < least + fourth or cut > min(half, middle) - fourth then 0 else cut
 }
@@ -1136,7 +1113,7 @@ fn put(
 fn by_places(items: &[T], before: fn(a: T, b: T) -> bool) where T in any where length(items) <= most_places {
   let n = length(items)
   let places = stack([u32; n])
-  for i in 0..n { places[i] = i }
+  Views.count_up(to = places)
   merged(items = places, scratch = stack([u32; n]), before = (a, b) {
     if a < length(items) and b < length(items) then before(a = items[a], b = items[b]) else false
   })
@@ -1162,6 +1139,88 @@ fn place(of: &[T], from: &[u32]) where T in any where length(from) == length(of)
     }
     of[to] = held else { return }
   }
+}
+
+// ---- Grouping by a small key
+
+/// Puts the numbers `0..count` into [ids] group by group, by the small number that [key] gives for each, and in rising
+/// order within a group: a stable sort by counting, in time in step with [count] and the number of groups. [starts] has
+/// one place more than there are groups. It gets where each group begins in [ids], so that group `g` is
+/// `ids[starts[g]..starts[g + 1]]`, and the last place gets [count].
+///
+/// Returns `false` if [starts] is empty, [ids] is shorter than [count] or some key has no group. [ids] is then as it
+/// was, and what [starts] holds says nothing. [key] is asked twice for each number and has to give the same both times.
+///
+///     Sorts.group(starts = stack([u32; cells + 1]), ids = order, count = living, key = (i) { cell_of(i) })
+export fn group(starts: &[u32], ids: &[u32], count: u32, key: fn(i: u32) -> u32) -> bool {
+  if length(starts) == 0 or count > length(ids) { return false }
+  let groups = length(starts) - 1
+  Views.fill(to = starts, value = 0)
+  for i in 0..count {
+    let of = key(i = i)
+    if of >= groups { return false }
+    let held = &starts[of] else { return false }
+    held = wrap(held + 1)
+  }
+  // First where each group ends. Then the numbers go in from the last to the first, each in front of those of its group
+  // that are there, which leaves each end at the start.
+  var total: u32 = 0
+  for g in 0..groups {
+    total = wrap(total + (starts[g] else 0))
+    starts[g] = total
+  }
+  starts[groups] = total
+  for back in 0..count {
+    let i = count - 1 - back
+    let end = &starts[key(i = i)] else { return false }
+    end = wrap(end - 1)
+    ids[end] = i else { return false }
+  }
+  return true
+}
+
+// Empty groups at both ends and in the middle, no numbers, and each way to fail.
+example {
+  let keys = stack([3u32, 1, 3, 1, 3])
+  let starts = stack([u32; 6])
+  let ids = stack([u32; 5])
+  group(starts = starts, ids = ids, count = 5, key = (i) { keys[i] else 0 })
+  starts == stack([0u32, 0, 2, 2, 5, 5]) and ids == stack([1u32, 3, 0, 2, 4])
+  group(starts = starts, ids = ids, count = 0, key = (i) { i }) and starts == stack([u32; 6])
+  ids == stack([1u32, 3, 0, 2, 4])
+  not group(starts = starts, ids = ids, count = 6, key = (_) { 0 })
+  not group(starts = starts, ids = ids, count = 5, key = (_) { 5 })
+  not group(starts = starts[0..1], ids = ids, count = 1, key = (_) { 0 })
+  not group(starts = starts[0..0], ids = ids, count = 0, key = (_) { 0 })
+  ids == stack([1u32, 3, 0, 2, 4])
+  group(starts = starts[0..1], ids = ids, count = 0, key = (_) { 0 }) and starts[0] == 0
+}
+
+// Against one look through the numbers for each group.
+property(keys: [u32; 24], n: u32 in 0..=24) {
+  let starts = stack([u32; 6])
+  let ids = stack([u32; 24])
+  group(starts = starts, ids = ids, count = n, key = (i) { (keys[i] else 0) % 5 })
+  var at: u32 = 0
+  for g in 0..5u32 {
+    starts[g] == at
+    for i in 0..n {
+      if keys[i] % 5 == g {
+        (ids[at] else n) == i
+        wrap(at += 1)
+      }
+    }
+  }
+  starts[5] == n and at == n
+}
+
+// The units of a tick in the cells of a grid.
+workload(n: u32 in 1..=1024, seed: u64) {
+  let keys = stack([u32; 1024])
+  for i in 0..1024 { keys[i] = u32(hash(i, seed) >> 56) }
+  let starts = stack([u32; 257])
+  let ids = stack([u32; 1024])
+  group(starts = starts, ids = ids, count = n, key = (i) { keys[i] else 0 })
 }
 
 // ---- Numeric keys
@@ -1924,7 +1983,7 @@ property(keys: [u64]) {
 example {
   // Both descents lie between one block and the next, and the last block is empty where the row ends with a block.
   let keys = stack([u64; 192])
-  for i in 0..192 { keys[i] = i }
+  Views.count_up(to = keys)
   keys[64] = 0
   keys[128] = 0
   let told = near(keys = keys, number = (it) { it }) else { return false }

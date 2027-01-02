@@ -14,6 +14,7 @@
 /// where a second table goes on, and how many bits that took.
 module Inflates
 import Adler32
+import Bits
 import Views
 
 /// How [unpack] ended.
@@ -65,6 +66,18 @@ export const place_starts: [u16; place_groups] = [
 export const place_more: [u8; place_groups] = [
   0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
 ]
+/// How many bits the code of [sign] has among the codes that the RFC fixes (section 3.2.6).
+export positional fn fixed_width(sign: u32) -> u32 in 7..=9 {
+  return if sign < 144 then 8 else if sign < 256 then 9 else if sign < 280 then 7 else 8
+}
+/// And how many the fixed code of each distance has.
+export const fixed_place_width: u32 = 5
+
+example {
+  fixed_width(0) == 8 and fixed_width(143) == 8 and fixed_width(144) == 9 and fixed_width(255) == 9
+  fixed_width(end_sign) == 7 and fixed_width(279) == 7 and fixed_width(280) == 8
+}
+
 /// The longest copy.
 export const longest: u32 = 258
 /// The signs for the lengths of the codes themselves, in the order in which a block names them.
@@ -122,7 +135,7 @@ export struct Unpacker without == {
 }
 
 // Where a text is read. Bits that were taken from the bytes and not used are held, the next one lowest.
-struct Bits {
+struct Reader {
   from: [u8]
   at: u64 = 0
   held: u64 = 0
@@ -133,7 +146,7 @@ struct Bits {
 // How many bits there are at least behind [filled].
 const sure: u32 = 56
 
-positional fn filled(b: &Bits) {
+positional fn filled(b: &Reader) {
   if let word = b.from[b.at..][0..8] {
     b.held = b.held | (load(u64, word) << b.count)
     b.at = b.at + (63 - b.count) / 8
@@ -147,19 +160,19 @@ positional fn filled(b: &Bits) {
   }
 }
 
-positional fn drop(b: &Bits, count: u32 in 0..64) {
+positional fn drop(b: &Reader, count: u32 in 0..64) {
   b.held = b.held >> count
   b.count = max(b.count, count) - count
 }
 
-positional fn taken(b: &Bits, count: u32 in 0..=16) -> u32 in 0..1 << 16 {
+positional fn taken(b: &Reader, count: u32 in 0..=16) -> u32 in 0..1 << 16 {
   let own = wrap(u32(b.held)) & ((1u32 << count) - 1) & 0xFFFF
   drop(&b, count)
   return own
 }
 
 // Whether more bits were used than there are.
-positional fn is_past(b: &Bits) -> bool { return b.over * 8 > b.count }
+positional fn is_past(b: &Reader) -> bool { return b.over * 8 > b.count }
 
 // Makes the table for codes (section 3.2.2). [codes] has the signs that have a code, in their order: each as its number,
 // from [first] on, times 16 and the bits of its code. [entries] has what the table says of each sign. [main] bits are
@@ -249,14 +262,12 @@ fn make_table(table: &[u32; T], entries: [u32], codes: [u16], first: u32, main: 
 positional fn next_code(code: u32, width: u32 in 1..=most_bits) -> u32 {
   let free = ~code & ((1u32 << width) - 1)
   if free == 0 { return 0 }
-  let top = 1u32 << (31 - lzcnt(free))
+  let top = Bits.floor_power_of_two(x = free)
   return (code & (top - 1)) | top
 }
 
-const fixed_signs: [u16; signs] = [for k in 0..signs {
-    k * 16 + (if k < 144 then 8 else if k < 256 then 9 else if k < 280 then 7 else 8)
-  }]
-const fixed_places: [u16; place_signs] = [for k in 0..place_signs { k * 16 + 5 }]
+const fixed_signs: [u16; signs] = [for k in 0..signs { k * 16 + fixed_width(k) }]
+const fixed_places: [u16; place_signs] = [for k in 0..place_signs { k * 16 + fixed_place_width }]
 
 positional fn fix_tables(u: &Unpacker) -> bool {
   return u.is_fixed or fit_tables(&u, fixed_signs, fixed_places, 0)
@@ -287,7 +298,7 @@ positional fn fit_tables(
 }
 
 // Reads the codes of a block that has its own (section 3.2.7).
-positional fn read_codes(u: &Unpacker, b: &Bits) -> bool {
+positional fn read_codes(u: &Unpacker, b: &Reader) -> bool {
   u.is_fixed = false
   filled(&b)
   let sign_count = taken(&b, 5) + end_sign + 1
@@ -384,7 +395,7 @@ const step: u64 = size(u64x4)
 enum Way { over edge wrong }
 
 // Takes signs for as long as whole words can be read and written, and returns how many bytes of [to] are filled then.
-positional fn run_quick(u: &Unpacker, b: &Bits, to: &[u8], from: u64, way: &[Way; 1]) -> u64 {
+positional fn run_quick(u: &Unpacker, b: &Reader, to: &[u8], from: u64, way: &[Way; 1]) -> u64 {
   let text = b.from
   var at = b.at
   var held = b.held
@@ -514,7 +525,7 @@ positional fn copy_quick(to: &[u8], back: u32, some: u32) {
 }
 
 // Takes signs one after the other up to the end of the text or of the room.
-positional fn run_careful(u: &Unpacker, b: &Bits, to: &[u8], from: u64, way: &[Way; 1]) -> u64 {
+positional fn run_careful(u: &Unpacker, b: &Reader, to: &[u8], from: u64, way: &[Way; 1]) -> u64 {
   var out = from
   way[0] = .wrong
   while true bound greatest(u32) {
@@ -580,7 +591,7 @@ export positional fn unpack(u: &Unpacker, from: [u8], to: &[u8]) -> Unpacked {
   if head[0] & 15 != 8 or head[0] >> 4 > 7 or head[1] & 32 != 0 or (u32(head[0]) * 256 + head[1]) % 31 != 0 {
     return Unpacked()
   }
-  let b = stack(Bits(from = from, at = 2))
+  let b = stack(Reader(from = from, at = 2))
   var out: u64 = 0
   while true bound greatest(u32) {
     filled(&b)

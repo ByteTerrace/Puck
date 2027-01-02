@@ -7,12 +7,6 @@ import Modules
 import Said
 import Types
 
-// The words of the source that the node [node] spans.
-positional fn words(tree: &Grammar.Tree, node: u32) -> [u8] {
-  let at = tree.span(node)
-  return tree.tokens.source[at.start..at.end] else ""
-}
-
 // The name of the function [at] of [m], or nothing.
 positional fn called(types: &Types.Table, m: &Modules.Module, at: u32) -> [u8] {
   let f = m.functions.get(at) else { return "" }
@@ -133,7 +127,7 @@ export positional fn tell(
     }
     let by = l.body.step(one.by).node
     let end = tree.span(if by == 0 then node else by)
-    book.c = words(&tree, if by == 0 then node else by)
+    book.c = tree.text_of(if by == 0 then node else by)
     let is_inside = one.why == .inside
     book.tell(
       .E019,

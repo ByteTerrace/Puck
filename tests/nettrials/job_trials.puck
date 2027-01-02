@@ -4,6 +4,7 @@ import Instants
 import Jobs
 import Storage
 import Surroundings
+import Texts
 import TrialRuns
 
 /// The trials of this module.
@@ -42,13 +43,10 @@ positional fn number_in(all: &Race) -> u32 {
 }
 
 positional fn name_of(number: u32, k: u32, to: &[u8; 8]) -> [u8] {
-  to[0] = 'a' + u8(number % 26)
-  for i in 0..4u32 {
-    var digits = k
-    for _ in 0..i { digits /= 10 }
-    to[4 - i] = '0' + u8(digits % 10)
-  }
-  return to[0..5]
+  let w = stack(Texts.Writer(to = to))
+  w.write(stack(['a' + u8(number % 26)]))
+  w.write_padded(value = k % 10000, least = 4)
+  return w.written() else ""
 }
 
 unsafe fn sets(given: ptr) -> u32 {

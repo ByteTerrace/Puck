@@ -150,13 +150,10 @@ export fn swing(own: &State, south: bool, keeper: fixed64x2, swarm: [SpatialGrid
   let i = if south then 1 else 0
   let x = if south then 21 else 15
   let y = i * 10 + (if own.open[i] then 5 else 3)
-  own.refused = all(abs(keeper - (x + 0.5, y + 0.5)) <= 0.5 + radius)
-  if not own.refused {
-    for m in swarm {
-      let t = tile(at = (m.position.x, m.position.y))
-      if t.x == x and t.y == y { own.refused = true break }
-    }
-  }
+  own.refused = all(abs(keeper - (x + 0.5, y + 0.5)) <= 0.5 + radius) or any(for m in swarm {
+        let t = tile(at = (m.position.x, m.position.y))
+        t.x == x and t.y == y
+      })
   own.queued[i] = not own.refused
   return not own.refused
 }

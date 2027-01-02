@@ -134,9 +134,7 @@ positional fn is_flat(types: &Types.Table, type: u32) -> bool depth 64 bound gre
   if row.is.form == .plain { return true }
   if row.is.form == .array { return is_flat(&types, row.is.of) }
   if row.is.form != .record { return false }
-  let parts = types.parts(row.is.parts)
-  for k in 0..length(parts) { if not is_flat(&types, parts[k].type) { return false } }
-  return true
+  return all(for part in types.parts(row.is.parts) { is_flat(&types, part.type) })
 }
 
 // The number of the shape that was the one [nth] to be put down.
@@ -147,8 +145,7 @@ positional fn number_of(nth: u64) -> u8 { return u8(min(nth, most_shapes)) + 1 }
 positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool, is_written: bool) -> u8 {
   if type == 0 or types.row(type).traits & .hides == .none { return 0 }
   let key = u64(type) * 4 + (if is_many then 2u64 else 0) + (if is_written then 1u64 else 0)
-  let had = p.shaped.used()
-  for k in 0..length(had) { if had[k] == key { return number_of(k) } }
+  if let k = first_position(for had in p.shaped.used() where had == key) { return number_of(u64(k)) }
   // What gets no number of its own may hide anything.
   if p.shaped.count >= most_shapes { return Lastcheck.mixed }
   p.room.push(&p.shaped, key)
@@ -168,8 +165,7 @@ positional fn shape(p: &Maker, types: &Types.Table, type: u32, is_many: bool, is
 // one more.
 positional fn members(p: &Maker, types: &Types.Table, type: u32) -> u8 {
   let key = key_of_block | type
-  let had = p.shaped.used()
-  for k in 0..length(had) { if had[k] == key { return number_of(k) } }
+  if let k = first_position(for had in p.shaped.used() where had == key) { return number_of(u64(k)) }
   if p.shaped.count >= most_shapes { return 0 }
   p.room.push(&p.shaped, key)
   let made: u8 = wrap(u8(p.shaped.count))
@@ -195,8 +191,7 @@ const key_of_filling: u64 = 1 << 62
 positional fn filling(p: &Maker, types: &Types.Table, type: u32) -> u8 {
   if type == 0 or types.row(type).traits & .hides == .none { return 0 }
   let key = key_of_filling | type
-  let had = p.shaped.used()
-  for k in 0..length(had) { if had[k] == key { return number_of(k) } }
+  if let k = first_position(for had in p.shaped.used() where had == key) { return number_of(u64(k)) }
   if p.shaped.count >= most_shapes { return 0 }
   p.room.push(&p.shaped, key)
   let made: u8 = wrap(u8(p.shaped.count))
@@ -272,7 +267,7 @@ positional fn words(p: &Maker, types: &Types.Table, type: u32, to: &Lists.List(W
     let is_vector = kind == .float32
     let each: u32 = if kind == .i128 or kind == .u128 then 2 else if kind == .i256 or kind == .u256 then 4 else 1
     let count: u32 = (each * max(u32(row.is.lanes), 1))
-    for _ in 0..count { p.room.push(&to, Word(is_vector = is_vector, secret = secret)) }
+    p.room.push_repeated(&to, Word(is_vector = is_vector, secret = secret), count)
   }
 }
 
@@ -442,18 +437,14 @@ positional fn signature(
     }
   }
   let fits = has_room(takes.count, all_takes) and has_room(gives.count, all_gives)
-  if let all = all_takes { fill_up(&p, &takes, all) }
-  if let all = all_gives { fill_up(&p, &gives, all) }
+  // The words that are added are public ones.
+  if let all = all_takes { p.room.extend_zeroed(&takes, all) }
+  if let all = all_gives { p.room.extend_zeroed(&gives, all) }
   return fits
 }
 
 // Whether [count] words are no more than somebody counted.
 positional fn has_room(count: u32, all: u32?) -> bool { return count <= (all else greatest(u32)) }
-
-// Puts public words behind [to] until it has [count].
-positional fn fill_up(p: &Maker, to: &Lists.List(Word), count: u32) {
-  while to.count < count and not p.room.short bound greatest(u32) { p.room.push(&to, Word()) }
-}
 
 // The registers that no function leaves a number of its own in: the stack pointer, and the one that has where it
 // returns to.
@@ -501,8 +492,8 @@ export struct Plain { general: u32 = 0 vector: u32 = 0 }
 // Puts so many public words behind [to]. Nothing is said of an address among them, so none that leads to a secret goes
 // there.
 positional fn plain_words(p: &Maker, count: Plain, to: &Lists.List(Word)) {
-  fill_up(&p, &to, count.general)
-  for _ in 0..count.vector { p.room.push(&to, Word(is_vector = true)) }
+  p.room.extend_zeroed(&to, count.general)
+  p.room.push_repeated(&to, Word(is_vector = true), count.vector)
 }
 
 /// Says that the function takes and gives so many words, all of them public, as one does of which no source declares

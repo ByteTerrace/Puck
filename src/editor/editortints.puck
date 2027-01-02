@@ -113,9 +113,8 @@ export positional fn tint(line: [u8], in_text: bool, to: &[Tint; most]) -> bool 
       continue
     }
     if not Texts.is_name_start(c = c) { at += 1 is_head = false before = "" continue }
-    var past: u32 in 0..=most = at
-    while past < end and Texts.is_name_byte(c = line[past]) bound most { past += 1 }
-    let word = line[at..past]
+    let past: u32 in 0..=most = clamp(Texts.name_end(line[0..end], at))
+    let word = line[at..past] else ""
     let one = tint_of(line[0..end], at, past, word, before, is_head)
     for k in at..past { to[k] = one }
     // Only a word of the language says what comes behind it, and not a name that is spelled like one.
@@ -134,7 +133,7 @@ positional fn tint_of(line: [u8], at: u32, past: u32, word: [u8], before: [u8], 
   while next < length(line) and line[next] == ' ' bound most { next += 1 }
   let follows = line[next] else 0
   let is_called = (line[past] else 0) == '('
-  let is_capital = (word[0] else 0) >= 'A' and (word[0]) <= 'Z'
+  let is_capital = Texts.is_capital(c = word[0] else 0)
   if is_member {
     // Without a name or a closing bracket in front of the point it is a variant of an enum.
     let front = if at < 2 then ' ' else line[at - 2]
@@ -167,8 +166,7 @@ positional fn tint_of(line: [u8], at: u32, past: u32, word: [u8], before: [u8], 
 // Returns the place behind the unit of a number that ends at [at], as in `64 KiB`, or [at] if there is none.
 positional fn past_unit(line: [u8], at: u32 in 0..=most) -> u32 in 0..=most {
   if (line[at] else 0) != ' ' { return at }
-  var past: u32 in 0..=most = clamp(at + 1)
-  while Texts.is_name_byte(c = line[past] else 0) and past < most bound most { past += 1 }
+  let past: u32 in 0..=most = clamp(Texts.name_end(line, u64(at) + 1))
   return if is_one_of(" B KiB MiB GiB ns us ms second seconds ", line[at + 1..past] else "") then past else at
 }
 
@@ -207,6 +205,16 @@ positional fn number(line: [u8], at: u32) -> u32 in 0..=most {
   }
   return k
 }
+
+/// Writes the tints of the line [line] of a text to [to], by where the line begins.
+export positional fn tint_line(of: EditorTexts.Text, line: u32, to: &[Tint; most]) {
+  let _ = tint(of.line_text(line), starts_in_text(of, line), &to)
+}
+
+/// Returns whether [c] is `(`, `[` or `{`.
+export positional fn opens_bracket(c: u8) -> bool { return c == '(' or c == '[' or c == '{' }
+/// Returns whether [c] is `)`, `]` or `}`.
+export positional fn closes_bracket(c: u8) -> bool { return c == ')' or c == ']' or c == '}' }
 
 /// Tints the [line] of a text as [tint] does, and besides the code in a doc comment that goes on over several lines.
 export positional fn tint_of_text(of: EditorTexts.Text, line: u32, in_text: bool, to: &[Tint; most]) -> bool {
@@ -340,8 +348,8 @@ positional fn depth_to(of: EditorTexts.Text, line: u32) -> Depth {
   while at < end bound EditorTexts.most_bytes {
     let c = all[at] else 0
     at += 1
-    if c == '(' or c == '[' or c == '{' { sat(deep += 1) continue }
-    if c == ')' or c == ']' or c == '}' { deep = sat(deep - 1) continue }
+    if opens_bracket(c) { sat(deep += 1) continue }
+    if closes_bracket(c) { deep = sat(deep - 1) continue }
     if c == '/' and (all[at] else 0) == '/' { at = of.end_at(at) continue }
     if c != '"' and c != '\'' { continue }
     let rest = all[at - 1..of.end_at(at - 1)] else ""
@@ -373,8 +381,8 @@ export positional fn tint_brackets(line: [u8], deep: u32, to: &[Tint; most]) -> 
   var now = deep
   for k in 0..u32(min(length(line), most)) {
     let c = line[k]
-    let opens = c == '(' or c == '[' or c == '{'
-    if (not opens and c != ')' and c != ']' and c != '}') or to[k] != .plain { continue }
+    let opens = opens_bracket(c)
+    if (not opens and not closes_bracket(c)) or to[k] != .plain { continue }
     if not opens { now = sat(now - 1) }
     to[k] = match now % 3 { 0 { Tint.outer } 1 { .middle } else { .inner } }
     if opens { sat(now += 1) }
@@ -458,15 +466,15 @@ positional fn holds_marks(of: &EditorTexts.Text) -> bool {
 /// in the nearest 2,000 lines. Brackets in texts and comments do not count.
 export positional fn partner(of: EditorTexts.Text, at: u32) -> u32? {
   let c = of.shown()[at] else { return none }
-  let opens = c == '(' or c == '[' or c == '{'
-  if not opens and c != ')' and c != ']' and c != '}' { return none }
+  let opens = opens_bracket(c)
+  if not opens and not closes_bracket(c) { return none }
   let first = of.line_at(at)
   var line = first
   var deep: i32 = 0
   var is_in = starts_in_text(of, first)
   let to = stack([Tint; most])
   // Going back, each line asks anew whether it is in a text, so then the partner has to be nearer.
-  let has_texts = not opens and Texts.find(text = of.shown(), part = fence) != none
+  let has_texts = not opens and Texts.contains(text = of.shown(), part = fence)
   for _ in 0..(if has_texts and not opens then 100 else 2000) {
     let own = of.line(line)
     let all = of.bytes_of(own)
@@ -479,8 +487,8 @@ export positional fn partner(of: EditorTexts.Text, at: u32) -> u32? {
       if line == first and (if opens then place < at else place > at) { continue }
       if nth >= most or to[nth] == .text or to[nth] == .comment or to[nth] == .doc or to[nth] == .link { continue }
       let b = all[nth] else 0
-      if b == '(' or b == '[' or b == '{' { deep = deep + 1 }
-      if b == ')' or b == ']' or b == '}' { deep = deep - 1 }
+      if opens_bracket(b) { deep = deep + 1 }
+      if closes_bracket(b) { deep = deep - 1 }
       if deep == 0 { return if is_pair(c, b) then place else none }
     }
     if opens {

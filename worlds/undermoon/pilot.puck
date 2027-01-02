@@ -6,6 +6,7 @@
 module Pilot
 import Angles
 import Vectors
+import Distances
 
 /// What the picture has to know of her. Lengths are in meters, and speeds in meters a second.
 export struct Look {
@@ -40,7 +41,6 @@ struct Bones {
   bend: float32x2
 }
 
-fn towards(a: float32x2, b: float32x2, share: float32) -> float32x2 { return a + (b - a) * share }
 fn step(from: float32, to: float32, x: float32) -> float32 {
   let t = clamp((x - from) / (to - from), 0, 1)
   return t * t * (3 - 2 * t)
@@ -48,16 +48,16 @@ fn step(from: float32, to: float32, x: float32) -> float32 {
 
 fn mixed(a: Bones, b: Bones, share: float32) -> Bones {
   return Bones(
-    hip = towards(a = a.hip, b = b.hip, share = share),
-    chest = towards(a = a.chest, b = b.chest, share = share),
-    head = towards(a = a.head, b = b.head, share = share),
-    near = towards(a = a.near, b = b.near, share = share),
-    far = towards(a = a.far, b = b.far, share = share),
-    hand = towards(a = a.hand, b = b.hand, share = share),
-    back = towards(a = a.back, b = b.back, share = share),
+    hip = Vectors.lerp(a = a.hip, b = b.hip, t = share),
+    chest = Vectors.lerp(a = a.chest, b = b.chest, t = share),
+    head = Vectors.lerp(a = a.head, b = b.head, t = share),
+    near = Vectors.lerp(a = a.near, b = b.near, t = share),
+    far = Vectors.lerp(a = a.far, b = b.far, t = share),
+    hand = Vectors.lerp(a = a.hand, b = b.hand, t = share),
+    back = Vectors.lerp(a = a.back, b = b.back, t = share),
     open = a.open + (b.open - a.open) * share,
-    tip = towards(a = a.tip, b = b.tip, share = share),
-    bend = towards(a = a.bend, b = b.bend, share = share),
+    tip = Vectors.lerp(a = a.tip, b = b.tip, t = share),
+    bend = Vectors.lerp(a = a.bend, b = b.bend, t = share),
   )
 }
 
@@ -161,19 +161,10 @@ fn posed(look: Look) -> Bones {
   air = mixed(a = air, b = duck, share = look.low)
   var bones = mixed(a = air, b = ground, share = look.stands)
   // Snapped up like a match that is struck.
-  bones.tip = towards(a = bones.tip, b = (0.03, 0.4), share = look.heard)
-  bones.bend = towards(a = bones.bend, b = (0.02, 0.42), share = look.heard)
+  bones.tip = Vectors.lerp(a = bones.tip, b = (0.03, 0.4), t = look.heard)
+  bones.bend = Vectors.lerp(a = bones.bend, b = (0.02, 0.42), t = look.heard)
   bones.open = max(bones.open, look.heard * 0.6)
   return bones
-}
-
-/// How far [p] is from a rod that is [ra] thick at [a] and [rb] at [b].
-export fn rod(p: float32x2, a: float32x2, b: float32x2, ra: float32, rb: float32) -> float32 {
-  let d = b - a
-  let q = p - a
-  let t = clamp((q.x * d.x + q.y * d.y) / (d.x * d.x + d.y * d.y + 0.0001), 0, 1)
-  let to = q - d * t
-  return Vectors.magnitude(v = to) - (ra + (rb - ra) * t)
 }
 
 // The joint between [a] and [b], when both bones are [long] and it bends to the side [way].
@@ -181,7 +172,7 @@ fn bent(a: float32x2, b: float32x2, long: float32, way: float32) -> float32x2 {
   let d = b - a
   let square = d.x * d.x + d.y * d.y + 0.0001
   let out = sqrt(max(long * long / square - 0.25, 0)) * way
-  return (a + b) * 0.5 + (-d.y, d.x) * out
+  return (a + b) * 0.5 + Vectors.quarter_turn(v = d) * out
 }
 
 // A shell of a wing: narrow where it hangs, wide below, and pointed at its end.
@@ -225,29 +216,14 @@ fn painted(p: float32x2, look: Look, sharp: float32) -> Ink {
 
   // The far arm and leg, darker.
   let far_elbow = bent(a = shoulder, b = b.back, long = 0.3, way = -1)
-  ink = laid(on = ink, d = rod(p = p, a = shoulder, b = far_elbow, ra = 0.07, rb = 0.06), color = joint, sharp = sharp)
-  ink = laid(
-    on = ink,
-    d = rod(p = p, a = far_elbow, b = b.back, ra = 0.075, rb = 0.1),
-    color = ivory * dim,
-    sharp = sharp,
-  )
+  ink = laid(on = ink, d = Distances.to_rod(p, shoulder, far_elbow, 0.07, 0.06), color = joint, sharp = sharp)
+  ink = laid(on = ink, d = Distances.to_rod(p, far_elbow, b.back, 0.075, 0.1), color = ivory * dim, sharp = sharp)
   let far_knee = bent(a = b.hip, b = b.far, long = 0.42, way = 1)
+  ink = laid(on = ink, d = Distances.to_rod(p, b.hip, far_knee, 0.15, 0.12), color = ivory * dim, sharp = sharp)
+  ink = laid(on = ink, d = Distances.to_rod(p, far_knee, b.far, 0.1, 0.14), color = lavender * dim, sharp = sharp)
   ink = laid(
     on = ink,
-    d = rod(p = p, a = b.hip, b = far_knee, ra = 0.15, rb = 0.12),
-    color = ivory * dim,
-    sharp = sharp,
-  )
-  ink = laid(
-    on = ink,
-    d = rod(p = p, a = far_knee, b = b.far, ra = 0.1, rb = 0.14),
-    color = lavender * dim,
-    sharp = sharp,
-  )
-  ink = laid(
-    on = ink,
-    d = rod(p = p, a = b.far + (-0.05, -0.01), b = b.far + (0.11, -0.03), ra = 0.1, rb = 0.075),
+    d = Distances.to_rod(p, b.far + (-0.05, -0.01), b.far + (0.11, -0.03), 0.1, 0.075),
     color = ivory * dim,
     sharp = sharp,
   )
@@ -269,23 +245,23 @@ fn painted(p: float32x2, look: Look, sharp: float32) -> Ink {
   }
 
   // The trunk, the near leg, and the head.
-  ink = laid(on = ink, d = rod(p = p, a = b.hip, b = b.chest, ra = 0.13, rb = 0.15), color = joint, sharp = sharp)
+  ink = laid(on = ink, d = Distances.to_rod(p, b.hip, b.chest, 0.13, 0.15), color = joint, sharp = sharp)
   ink = laid(
     on = ink,
-    d = rod(p = p, a = b.chest + (0.04, 0.06), b = b.chest + (0.06, -0.08), ra = 0.15, rb = 0.13),
+    d = Distances.to_rod(p, b.chest + (0.04, 0.06), b.chest + (0.06, -0.08), 0.15, 0.13),
     color = ivory,
     sharp = sharp,
   )
   let knee = bent(a = b.hip, b = b.near, long = 0.42, way = 1)
-  ink = laid(on = ink, d = rod(p = p, a = b.hip, b = knee, ra = 0.17, rb = 0.13), color = ivory, sharp = sharp)
-  ink = laid(on = ink, d = rod(p = p, a = knee, b = b.near, ra = 0.13, rb = 0.2), color = lavender, sharp = sharp)
+  ink = laid(on = ink, d = Distances.to_rod(p, b.hip, knee, 0.17, 0.13), color = ivory, sharp = sharp)
+  ink = laid(on = ink, d = Distances.to_rod(p, knee, b.near, 0.13, 0.2), color = lavender, sharp = sharp)
   ink = laid(
     on = ink,
-    d = rod(p = p, a = b.near + (-0.06, -0.01), b = b.near + (0.14, -0.03), ra = 0.11, rb = 0.08),
+    d = Distances.to_rod(p, b.near + (-0.06, -0.01), b.near + (0.14, -0.03), 0.11, 0.08),
     color = ivory,
     sharp = sharp,
   )
-  ink = laid(on = ink, d = rod(p = p, a = b.chest, b = b.head, ra = 0.08, rb = 0.08), color = joint, sharp = sharp)
+  ink = laid(on = ink, d = Distances.to_rod(p, b.chest, b.head, 0.08, 0.08), color = joint, sharp = sharp)
   // The antennae: two bows that begin above the ear.
   let root = b.head + (0.02, 0.17)
   for k in 0..2 {
@@ -297,14 +273,14 @@ fn painted(p: float32x2, look: Look, sharp: float32) -> Ink {
     var last = root
     for j in 1..=6 {
       let t = float32(j) / 6
-      let next = towards(
-        a = towards(a = root, b = middle, share = t),
-        b = towards(a = middle, b = end, share = t),
-        share = t,
+      let next = Vectors.lerp(
+        a = Vectors.lerp(a = root, b = middle, t = t),
+        b = Vectors.lerp(a = middle, b = end, t = t),
+        t = t,
       )
       // Like a feather: thin at the root, wide in the middle, and pointed.
       let wide = 0.012 + 0.1 * t * (1 - t)
-      feather = min(feather, rod(p = p, a = last, b = next, ra = wide, rb = wide))
+      feather = min(feather, Distances.to_rod(p, last, next, wide, wide))
       last = next
     }
     let cover = clamp(0.5 - feather * sharp, 0, 1)
@@ -316,37 +292,33 @@ fn painted(p: float32x2, look: Look, sharp: float32) -> Ink {
   }
   ink = laid(
     on = ink,
-    d = rod(p = p, a = b.head + (-0.03, 0.02), b = b.head + (0.02, 0.01), ra = 0.2, rb = 0.19),
+    d = Distances.to_rod(p, b.head + (-0.03, 0.02), b.head + (0.02, 0.01), 0.2, 0.19),
     color = lavender,
     sharp = sharp,
   )
   ink = laid(
     on = ink,
-    d = rod(p = p, a = b.head + (0.02, 0.12), b = b.head + (0.2, 0.08), ra = 0.05, rb = 0.035),
+    d = Distances.to_rod(p, b.head + (0.02, 0.12), b.head + (0.2, 0.08), 0.05, 0.035),
     color = ivory,
     sharp = sharp,
   )
   ink = laid(
     on = ink,
-    d = rod(p = p, a = b.head + (-0.02, 0), b = b.head + (-0.01, 0), ra = 0.075, rb = 0.075),
+    d = Distances.to_rod(p, b.head + (-0.02, 0), b.head + (-0.01, 0), 0.075, 0.075),
     color = ivory,
     sharp = sharp,
   )
-  let visor = clamp(
-    0.5 - rod(p = p, a = b.head + (0.12, 0), b = b.head + (0.18, -0.01), ra = 0.045, rb = 0.035) * sharp,
-    0,
-    1,
-  )
+  let visor = clamp(0.5 - Distances.to_rod(p, b.head + (0.12, 0), b.head + (0.18, -0.01), 0.045, 0.035) * sharp, 0, 1)
   ink.color = ink.color * (1 - visor)
   ink.glows = ink.glows + (glow * (1 - 0.75 * look.still) - ink.glows) * visor
 
   // The near arm, with its heavy pauldron.
   let elbow = bent(a = shoulder, b = b.hand, long = 0.3, way = -1)
-  ink = laid(on = ink, d = rod(p = p, a = shoulder, b = elbow, ra = 0.085, rb = 0.075), color = joint, sharp = sharp)
-  ink = laid(on = ink, d = rod(p = p, a = elbow, b = b.hand, ra = 0.1, rb = 0.135), color = ivory, sharp = sharp)
+  ink = laid(on = ink, d = Distances.to_rod(p, shoulder, elbow, 0.085, 0.075), color = joint, sharp = sharp)
+  ink = laid(on = ink, d = Distances.to_rod(p, elbow, b.hand, 0.1, 0.135), color = ivory, sharp = sharp)
   ink = laid(
     on = ink,
-    d = rod(p = p, a = shoulder + (-0.05, 0.03), b = shoulder + (0.05, 0.02), ra = 0.17, rb = 0.15),
+    d = Distances.to_rod(p, shoulder + (-0.05, 0.03), shoulder + (0.05, 0.02), 0.17, 0.15),
     color = lavender,
     sharp = sharp,
   )

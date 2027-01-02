@@ -13,6 +13,7 @@ import Placements
 import SplitMix64
 import Styles
 import Utf8
+import Views
 
 /// The largest size of a text in bytes. Longer texts make [lay] report that the screen is short.
 export const longest_text: u32 = 16384
@@ -295,11 +296,7 @@ export positional fn way_of(screen: &Screen, i: u32, way: &[u32; Parts.deepest])
     many += 1
     at = up
   }
-  for k in 0..many / 2 {
-    let one = way[k]
-    way[k] = way[many - 1 - k]
-    way[many - 1 - k] = one
-  }
+  Views.reverse(items = way[0..many])
   return many
 }
 
@@ -470,14 +467,12 @@ positional fn item_of(
     end = part.end,
     flow = match s.flow { stack { .stack } row { .row } column { .column } grid, layers { .grid } gone { .gone } },
     wraps = s.wraps,
-    spread = Placements.Spread(u8(s.spread)),
-    align = Placements.Align(u8(s.align)),
+    spread = s.spread,
+    align = s.align,
     // In layers, the alignment of the parent applies to both axes.
-    across = if s.flow == .layers then Placements.Align(u8(s.align)) else .stretch,
-    own = if let down = s.own_down then Placements.Align(u8(down))
-        else if let own = s.own then Placements.Align(u8(own))
-        else none,
-    own_across = if let own = s.own then Placements.Align(u8(own)) else none,
+    across = if s.flow == .layers then s.align else .stretch,
+    own = if s.own_down != none then s.own_down else s.own,
+    own_across = s.own,
     is_centered = s.is_centered,
     width = size_of(s.width, window),
     height = size_of(s.height, window),
@@ -644,11 +639,8 @@ export positional fn chosen(
 }
 
 positional fn last_class(text: [u8]) -> LineBreaks.Class {
-  var at = u32(min(length(text), longest_text))
-  while at > 0 bound Utf8.longest {
-    at -= 1
-    if not Utf8.is_tail(text[at]) { break }
-  }
+  let past = u32(min(length(text), longest_text))
+  let at = if past == 0 then 0 else u32(Utf8.start_at(text, past - 1))
   return LineBreaks.class_of(scalar = Utf8.decode(bytes = text, at = at).scalar)
 }
 
@@ -732,8 +724,7 @@ positional fn put(
   is_glued: bool,
 ) where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let n = screen.words
-  let cap = u32(min(length(screen.page.words), length(screen.said), Placements.most_words))
-  if n >= cap { screen.short = true return }
+  if n >= word_room(&screen) { screen.short = true return }
   let said = screen.said
   let page_words = screen.page.words
   if n + 1 <= length(screen.said) { screen.words = n + 1 }

@@ -181,14 +181,11 @@ positional fn put_note(r: &Supplies.Supply, n: Note) -> [u8] {
     r.push(&to, u8(min(length(text), 255)))
     r.push_all(&to, text[0..min(length(text), 255)])
   }
-  let numbers = stack([u8; 4])
-  store(u32, numbers, n.type)
-  r.push_all(&to, numbers)
+  r.push_bytes(&to, n.type)
   for part in n.parts {
     r.push(&to, u8(min(length(part.name), 255)))
     r.push_all(&to, part.name[0..min(length(part.name), 255)])
-    store(u32, numbers, part.index)
-    r.push_all(&to, numbers)
+    r.push_bytes(&to, part.index)
   }
   return to.used()
 }

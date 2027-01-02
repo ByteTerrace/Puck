@@ -4,10 +4,12 @@
 /// It reads the court and never writes to it, and does nothing at rest. So a round goes the same way with every view.
 module CourtLens
 import Bounces
+import CourtWindow
 import Gamepads
 import Histories
 import DotLetters
 import Vectors
+import Cameras
 
 input court: Court
 input player: Gamepads.Gamepad
@@ -158,16 +160,10 @@ export fn show(own: &State, _who: asker in 0..8, view: View) -> View {
 /// Which two balls are deepest in each other, and since which tick. Only the view of contacts looks for it.
 export fn deepest(own: &State, _who: asker in 0..8) -> Pair { return own.pair }
 
-const square: [float32x2] = [(-1, -1), (1, -1), (-1, 1), (-1, 1), (1, -1), (1, 1)]
-
-fn on_screen(p: float32x2, size: float32x2) -> float32x4 {
-  return (p * min(size.x / 32, size.y / 18) * 2 / size, 0, 1)
-}
-
 pass marks: graphics(screen, blend = over) {
   vertex(i: vertex_index, n: instance_index) -> (position, ink: float32x4) {
     let k = u32(n)
-    let c = square[i]
+    let c = CourtWindow.square[i]
     let nothing: float32x4 = (2, 2, 0, 1)
     let which = latest(view)
     if which == .contacts {
@@ -176,8 +172,8 @@ pass marks: graphics(screen, blend = over) {
       let out: float32x2 = (float32(it.out.x), float32(it.out.y))
       let hot = clamp(float32(it.deep) * 5, 0, 1)
       let long = 0.35 + float32(it.deep) * 5
-      let p = (float32(it.at.x), float32(it.at.y)) + out * long * c.x + (-out.y, out.x) * 0.045 * c.y
-      return (on_screen(p = p, size = screen_size), (0.3 + 0.7 * hot, 1 - 0.8 * hot, 0.3, 1))
+      let p = (float32(it.at.x), float32(it.at.y)) + out * long * c.x + Vectors.quarter_turn(v = out) * 0.045 * c.y
+      return (Cameras.fitted(p, (32, 18), screen_size), (0.3 + 0.7 * hot, 1 - 0.8 * hot, 0.3, 1))
     }
     if which == .crowds {
       let x = k % across
@@ -187,7 +183,7 @@ pass marks: graphics(screen, blend = over) {
       let p = (float32(x) - 15.5, float32(y) - 8.5) + c * 0.47
       let hot = clamp(much / 8, 0, 1)
       return (
-        on_screen(p = p, size = screen_size),
+        Cameras.fitted(p, (32, 18), screen_size),
         (hot, 0.7 - hot * 0.5, 0.9 - hot * 0.8, if much == 0 then 0.05 else 0.25 + hot * 0.5)
       )
     }
@@ -199,19 +195,19 @@ pass marks: graphics(screen, blend = over) {
       let ink: float32x4 = if it.is_back then (1, 0.5, 0.25, 0.95) else (0.35, 0.8, 1, 0.95)
       if part == 0 {
         let high = clamp(float32(it.off) / float32(Court.energy_slack), -1.2, 1.2) * -2.5
-        return (on_screen(p = (x + c.x * 0.05, high * (0.5 + 0.5 * c.y) + c.y * 0.03), size = screen_size), ink)
+        return (Cameras.fitted((x + c.x * 0.05, high * (0.5 + 0.5 * c.y) + c.y * 0.03), (32, 18), screen_size), ink)
       }
       if part == 1 {
         let high = min(float32(it.pairs) * 0.03, 4)
         return (
-          on_screen(p = (x + c.x * 0.05, 8.5 - high * (0.5 - 0.5 * c.y)), size = screen_size),
+          Cameras.fitted((x + c.x * 0.05, 8.5 - high * (0.5 - 0.5 * c.y)), (32, 18), screen_size),
           (0.7, 0.7, 0.7, 0.5)
         )
       }
       // The two bounds and the middle.
       if k < 2 * past + 3 {
         let y = (float32(k % past) - 1) * 2.5
-        return (on_screen(p = (c.x * 15.6, y + c.y * 0.02), size = screen_size), (1, 0.3, 0.3, 0.9))
+        return (Cameras.fitted((c.x * 15.6, y + c.y * 0.02), (32, 18), screen_size), (1, 0.3, 0.3, 0.9))
       }
       return (nothing, (0, 0, 0, 0))
     }
@@ -223,7 +219,7 @@ pass marks: graphics(screen, blend = over) {
       let p = (float32(spot.x), float32(spot.y)) + c * (0.09 - 0.001 * float32(age))
       let turns = float32(ball) / float32(traced)
       let ink = 0.6 + 0.4 * (cos_turns(turns), cos_turns(turns + 0.33), cos_turns(turns + 0.67))
-      return (on_screen(p = p, size = screen_size), (ink, 1 - float32(age) / 70))
+      return (Cameras.fitted(p, (32, 18), screen_size), (ink, 1 - float32(age) / 70))
     }
     return (nothing, (0, 0, 0, 0))
   }
@@ -235,9 +231,9 @@ pass marks: graphics(screen, blend = over) {
 // The cloth goes from edge to edge, over a court that lies in the dark behind it.
 pass cloth: graphics(screen, blend = over) {
   vertex(i: vertex_index) -> (position, at: float32x2) {
-    let c = square[i]
+    let c = CourtWindow.square[i]
     if latest(view) != .loom { return ((2, 2, 0, 1), (0, 0)) }
-    return (on_screen(p = c * (16, 9), size = screen_size), c * 0.5 + (0.5, 0.5))
+    return (Cameras.fitted(c * (16, 9), (32, 18), screen_size), c * 0.5 + (0.5, 0.5))
   }
   fragment(at: float32x2) -> color0 {
     let x = at.x * float32(CourtLoom.threads)
@@ -301,7 +297,7 @@ pass words: graphics(screen) {
     let k = u32(n)
     let which = latest(view)
     let nothing: float32x4 = (2, 2, 0, 1)
-    let c = square[i]
+    let c = CourtWindow.square[i]
     let at = c * 0.5 + (0.5, 0.5)
     if which == .none { return (nothing, at, 0, (0, 0, 0)) }
     if k < tags {
@@ -313,7 +309,7 @@ pass words: graphics(screen) {
       let p = middle + (0.57 - 0.38 * float32(place), 0) + c * (0.16, 0.2)
       let fresh = exp(-0.03 * max(float32(latest(court.clock)) - float32(gone), 0))
       return (
-        on_screen(p = p, size = screen_size),
+        Cameras.fitted(p, (32, 18), screen_size),
         at,
         DotLetters.digit(value = gone, place = place, least = 1),
         (0.35 + 0.65 * fresh, 0.6, 0.75 - 0.5 * fresh)
@@ -327,7 +323,7 @@ pass words: graphics(screen) {
     let value = if row == 0 then three.x else if row == 1 then three.y else three.z
     let bits = if x < label then DotLetters.dots(code = shown(labels[u32(which) * 3 + row][x]))
         else DotLetters.digit(value = value, place = line - 1 - x, least = 1)
-    return (on_screen(p = p, size = screen_size), at, bits, (1, 0.9, 0.6))
+    return (Cameras.fitted(p, (32, 18), screen_size), at, bits, (1, 0.9, 0.6))
   }
   fragment(at: float32x2, bits: u32, ink: float32x3) -> color0 {
     if not DotLetters.is_lit(dots = bits, at = at) { discard }

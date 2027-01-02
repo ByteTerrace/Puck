@@ -19,6 +19,7 @@ import Texts
 import Timers
 import Trusted
 import Urls
+import Views
 
 /// A line of a head.
 export struct Header { name: [u8] = "" value: [u8] = "" }
@@ -259,7 +260,7 @@ export positional fn send_request(c: &Connection, request: &Request, supply: &Su
   let whole = supply.joined([host, ":", supply.decimal(url.port)])
   let shown = if url.port == (if is_secret then Urls.https_port else Urls.http_port) then host else whole
   let head = stack(Lists.List(u8))
-  for text in stack([request.method, " ", if url.path == "" then "/" else url.path]) { supply.push_all(&head, text) }
+  supply.push_parts(&head, stack([request.method, " ", if url.path == "" then "/" else url.path]))
   if url.query != "" {
     supply.push(&head, '?')
     supply.push_all(&head, url.query)
@@ -270,7 +271,7 @@ export positional fn send_request(c: &Connection, request: &Request, supply: &Su
     supply.push_all(&head, "\r\nContent-Length: ")
     supply.push_number(&head, length(request.body))
   }
-  for one in request.headers { for text in stack(["\r\n", one.name, ": ", one.value]) { supply.push_all(&head, text) } }
+  for one in request.headers { supply.push_parts(&head, stack(["\r\n", one.name, ": ", one.value])) }
   supply.push_all(&head, "\r\n\r\n")
   let origin = supply.joined([if is_secret then "s" else "p", shown, "/", supply.hex(request.pin), "/", request.proxy])
   if supply.short { return fail(&c, .out_of_memory) }
@@ -289,7 +290,7 @@ export positional fn send_request(c: &Connection, request: &Request, supply: &Su
       if met != .there { return fail(&c, told(met)) }
     }
     if length(origin) <= origin_bytes {
-      for i in 0..length(origin) { c.origin[i] = origin[i] }
+      Views.copy(to = &c.origin[0..length(origin)], from = origin)
       c.origin_count = u32(length(origin))
     }
   }
@@ -307,8 +308,8 @@ export positional fn send_request(c: &Connection, request: &Request, supply: &Su
 positional fn send_fetch(c: &Connection, request: &Request, room: &Supplies.Supply) -> bool {
   close(&c)
   let head = stack(Lists.List(u8))
-  for text in stack([request.method, " ", request.url]) { room.push_all(&head, text) }
-  for one in request.headers { for text in stack(["\n", one.name, ": ", one.value]) { room.push_all(&head, text) } }
+  room.push_parts(&head, stack([request.method, " ", request.url]))
+  for one in request.headers { room.push_parts(&head, stack(["\n", one.name, ": ", one.value])) }
   if room.short { return fail(&c, .out_of_memory) }
   c.is_complete = false
   var all: Durations.Duration? = none

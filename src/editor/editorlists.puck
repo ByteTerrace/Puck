@@ -4,6 +4,7 @@
 ///     list.add(label, detail, more, Row(line = 3))
 ///     list.filter("wri")                 // `list.shown` has the numbers of the best rows, and the first one is chosen
 module EditorLists
+import Integers
 import Parts
 import Texts
 import Views
@@ -99,10 +100,9 @@ export positional fn shown_row(list: List(N, B), at: u32) -> Row? where N in 1..
 
 /// Chooses the row [by] places further down, or up for a negative number. It goes round at both ends.
 export positional fn move(list: &List(N, B), by: i32) where N in 1..=65536, B in 1..=1048576 {
-  let count = i64(list.shown_count)
-  if count == 0 { return }
-  let to = (i64(list.chosen) + by) % count
-  list.chosen = sat(u32(if to < 0 then to + count else to))
+  if list.shown_count == 0 { return }
+  let count = max(i64(list.shown_count), 1)
+  list.chosen = sat(u32(Integers.floor_modulo(a = i64(list.chosen) + by, b = count)))
 }
 
 // The ranks go from 0, the best, to this one.
@@ -121,7 +121,7 @@ export positional fn rank_of(label: [u8], query: [u8]) -> u32? where result <= w
     if not Texts.is_same_word(a = piece, b = query) { continue }
     let before = label[k - 1]
     let c = label[k]
-    let begins = not Texts.is_word_byte(c = before) or (c >= 'A' and c <= 'Z' and not (before >= 'A' and before <= 'Z'))
+    let begins = not Texts.is_word_byte(c = before) or (Texts.is_capital(c = c) and not Texts.is_capital(c = before))
     rank = min(rank, if begins then 2 else 3)
   }
   if rank <= 3 { return rank }

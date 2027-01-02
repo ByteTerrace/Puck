@@ -105,10 +105,7 @@ positional fn fill(
   if not refs.change(&r, GitRefs.Change(name = full, after = f.tip), c.note, &why) { return false }
   let commit = stack(GitObjects.Commit)
   let text = stack(Lists.List(u8))
-  if not r.store.read_as(f.tip, .commit, &text, &r.room, &why) { return false }
-  if not commit.parse(text.used(), r.naming) {
-    return GitTroubles.refuse_id(&why, .damaged, "this is no commit:", f.tip)
-  }
+  if not r.store.read_commit(f.tip, &commit, &text, &r.room, &why) { return false }
   if not files.w.open(&r, &from, &why) { return false }
   if not files.out.bring(&files.w, &r, GitIds.Id(), commit.tree, &from, &why) { return false }
   files.are_there = true
@@ -141,7 +138,7 @@ positional fn write_settings(c: &Clone, r: &Git.Repository, own: [u8], why: &Git
   GitConfigs.put_section(&r.room, &text, "branch", own)
   GitConfigs.put(&r.room, &text, "remote", "origin")
   GitConfigs.put(&r.room, &text, "merge", room.joined(stack(["refs/heads/", own])))
-  if r.room.short { return GitTroubles.refuse(&why, .no_memory, "", "") }
+  if r.room.short { return GitTroubles.no_memory(&why) }
   if not FileSystem.write(path, text.used(), .visible, FileSystem.How(), &disk)
       or not FileSystem.write(
         r.own("info/sparse-checkout"),
