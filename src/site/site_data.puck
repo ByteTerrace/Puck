@@ -59,7 +59,7 @@ const presets: [Preset] = [
     "model",
     "Model",
     "Default (CGB-E)",
-    "dmg-0 dmg-b dmg-c mgb sgb sgb-2 cgb-0 cgb-a cgb-b cgb-c cgb-d cgb-e agb ags",
+    "dmg-0 dmg-b dmg-c mgb sgb sgb-2 cgb-0 cgb-a cgb-b cgb-c cgb-d cgb-e agb ags"
   )
 ]
 
@@ -158,7 +158,9 @@ export positional fn hear_picked(m: &Model, n: u32, name: [u8], bytes: u64) {
 
 /// Whether the row [n] has something that the world does not have yet.
 export positional fn is_changed(m: Model, n: u32) -> bool {
-  return m.rows[n % most_rows].is_picked or m.rows[n % most_rows].words.count > 0 or (is_choice(m, n) and m.rows[n % most_rows].mode != m.rows[n % most_rows].begun)
+  return m.rows[n % most_rows].is_picked
+      or m.rows[n % most_rows].words.count > 0
+      or (is_choice(m, n) and m.rows[n % most_rows].mode != m.rows[n % most_rows].begun)
 }
 /// Whether any has.
 export positional fn has_changed(m: Model) -> bool { return any(for n in 0..m.count { is_changed(m, n) }) }
@@ -211,11 +213,21 @@ export positional fn name_of(m: Model, n: u32, to: &Texts.Writer) {
 
 /// What the place for the file of the row [n] says: first its name or what to do, and then more of it.
 export positional fn file_of(m: Model, n: u32, to: &Texts.Writer) {
-  to.write(if m.rows[n % most_rows].is_picked then m.rows[n % most_rows].picked.shown() else if m.rows[n % most_rows].is_saved then "Replace saved data" else "Choose a file")
+  to.write(if m.rows[n % most_rows].is_picked then m.rows[n % most_rows].picked.shown()
+      else if m.rows[n % most_rows].is_saved then "Replace saved data"
+      else "Choose a file")
 }
 export positional fn detail_of(m: Model, n: u32, to: &Texts.Writer) {
-  if m.rows[n % most_rows].is_picked { write_bytes(&to, m.rows[n % most_rows].picked_bytes) to.write(" \u{B7} Choose another") return }
-  if m.rows[n % most_rows].is_saved { write_bytes(&to, m.rows[n % most_rows].saved_bytes) to.write(" saved \u{B7} Leave unchanged to keep it") return }
+  if m.rows[n % most_rows].is_picked {
+    write_bytes(&to, m.rows[n % most_rows].picked_bytes)
+    to.write(" \u{B7} Choose another")
+    return
+  }
+  if m.rows[n % most_rows].is_saved {
+    write_bytes(&to, m.rows[n % most_rows].saved_bytes)
+    to.write(" saved \u{B7} Leave unchanged to keep it")
+    return
+  }
   if first_of(m) != n { return }
   to.write(if m.world.shown() == "humblegamingdeck" then "iNES or NES 2.0 cartridge"
       else "Game Boy or Game Boy Color cartridge")
@@ -228,7 +240,8 @@ export positional fn more_of(m: Model, to: &Texts.Writer) {
     to.write_number(changed)
     to.write(" pending")
   } else {
-    to.write(if m.world.shown() == "humblegamingdeck" then "Battery save, mapper, region" else "Battery save, firmware, model")
+    to.write(if m.world.shown() == "humblegamingdeck" then "Battery save, mapper, region"
+        else "Battery save, firmware, model")
   }
 }
 

@@ -203,7 +203,12 @@ positional fn tool(sign: SiteLooks.Sign) -> Styles.Style {
   )
 }
 // One for what the world that plays is to do, which stands out.
-positional fn playing(sign: SiteLooks.Sign, color: Styles.Paint, ground: Styles.Paint, over: Styles.Look) -> Styles.Style {
+positional fn playing(
+  sign: SiteLooks.Sign,
+  color: Styles.Paint,
+  ground: Styles.Paint,
+  over: Styles.Look,
+) -> Styles.Style {
   return Styles.Style(
     is_rigid = true,
     width = .rem(2.5),
@@ -730,7 +735,7 @@ export const styles: [Styles.Style; Class] = [
     sign_gap = .px(0),
   ),
   data_over = Styles.Style(width = .percent(100), height = .percent(100)),
-  data_told = Styles.Style(flow = .column, align = .center, gap = .rem(0.25), width = .percent(100)),
+  data_told = Styles.Style(flow = .column, align = .center, gap = .rem(0.25), width = .percent(100))
 ]
 // What a row takes: a file, words, or one of its values.
 positional fn mode_of(width: Styles.Length) -> Styles.Style {
@@ -1561,7 +1566,8 @@ positional fn can_send(model: &Model) -> bool {
 // Whether an open menu stays so after [event], which is then one of its own parts, or comes by itself.
 positional fn stays_open(event: Event) -> bool {
   return match event {
-    menu, find, set, panel, data, look, close_looks, take_file, choose_target, game_out, cancel_export, save_export, back_export, sources_out, link_out { true }
+    menu, find, set, panel, data, look, close_looks, take_file, choose_target, game_out, cancel_export, save_export,
+        back_export, sources_out, link_out { true }
     else { false }
   }
 }
@@ -1794,7 +1800,8 @@ example {
 /// The first ones are those of [Panel.Saying], and `studio.js` hears the others.
 export enum Saying {
   plays shows command fix data fresh words answer
-  /// Wants a file for the row `line` of [Model.data], or behind the last of them one to import. And gives the world all that changed there.
+  /// Wants a file for the row `line` of [Model.data], or behind the last of them one to import. And gives the world all
+  /// that changed there.
   chooses gives
   /// Goes into the folder `text`, which ends with `/`, or takes the file `text`.
   looks
@@ -2032,8 +2039,8 @@ positional fn kept_in(model: Model) -> [u8] {
     saving { "Saving\u{2026}" }
     lost { "Not saved" }
     saved {
-      if is_own(model) or model.is_edited then
-          if model.has_menus then "Saved on this device" else "Saved in this browser"
+      if is_own(model) or model.is_edited
+          then if model.has_menus then "Saved on this device" else "Saved in this browser"
           else if model.has_menus then "Built-in world. Edits are saved on this device."
           else "Built-in world. Edits are saved in this browser."
     }
@@ -2053,8 +2060,7 @@ positional fn notice_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model)
       .notice_text,
       if is_told then model.notice.shown()
           else if is_lost
-          then
-          if model.has_menus then "Your changes are not saved. Is the storage full?"
+          then if model.has_menus then "Your changes are not saved. Is the storage full?"
               else "Your changes are not saved: another tab has the workshop open, or this browser keeps nothing."
           else "",
     )
@@ -2101,9 +2107,18 @@ positional fn buttons_of(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
   ui.press_button(.commands, "Commands", .act(.commands), Parts.Press(tip = "Commands (F1)"))
   let shows = model.menu
   ui.press_button(.exports, "Export", .menu(.export), Parts.Press(is_chosen = shows == .export, tip = "Export"))
-  if shows == .export { ui.menu(.sheet, "Export", .menu(.nothing), () { ui.group(.sheet_part, () { ways_out(&ui, model) }) }) }
-  ui.press_button(.settings, "Settings", .menu(.settings), Parts.Press(is_chosen = shows == .settings, tip = "Settings"))
-  if shows == .settings { ui.menu(.sheet, "Settings", .menu(.nothing), () { ui.group(.sheet_part, () { settings_of(&ui, model) }) }) }
+  if shows == .export {
+    ui.menu(.sheet, "Export", .menu(.nothing), () { ui.group(.sheet_part, () { ways_out(&ui, model) }) })
+  }
+  ui.press_button(
+    .settings,
+    "Settings",
+    .menu(.settings),
+    Parts.Press(is_chosen = shows == .settings, tip = "Settings"),
+  )
+  if shows == .settings {
+    ui.menu(.sheet, "Settings", .menu(.nothing), () { ui.group(.sheet_part, () { settings_of(&ui, model) }) })
+  }
   ui.press_button(.helps, "Help", .menu(.help), Parts.Press(is_chosen = shows == .help, tip = "Help"))
   if shows == .help { ui.menu(.sheet, "Help", .menu(.nothing), () { ui.group(.sheet_part, () { help_of(&ui) }) }) }
 }
@@ -2749,7 +2764,10 @@ positional fn ways_out(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model) 
   // The app gives the sources, and builds no game for another machine yet.
   if model.has_menus {
     ui.group(.form, () {
-      ui.paragraph(.quiet, "Save the sources of this world as a ZIP file. Import it on another device to continue there.")
+      ui.paragraph(
+        .quiet,
+        "Save the sources of this world as a ZIP file. Import it on another device to continue there.",
+      )
       ui.press_button(.first, "Save source ZIP", .sources_out, Parts.Press(is_disabled = model.is_busy))
     })
     news_of(&ui, model, "Preparing export\u{2026}")
@@ -3091,13 +3109,19 @@ positional fn data_row(
       if is_changed {
         ui.press_button(.data_undo, "Undo", .data(.undo(n)), Parts.Press(label = "Undo the changes here"))
       }
-      ui.pick(if SiteData.has_values(data, n) then Class.data_mode_wide else .data_mode, .data(.mode(n)), name, name, () {
-        SiteData.modes_of(data, n, (mode, title, is_on) {
-          let value = stack(Texts.Writer(to = stack([u8; 8])))
-          value.write_number(mode)
-          ui.option(title, value.shortened(), is_on)
-        })
-      })
+      ui.pick(
+        if SiteData.has_values(data, n) then Class.data_mode_wide else .data_mode,
+        .data(.mode(n)),
+        name,
+        name,
+        () {
+          SiteData.modes_of(data, n, (mode, title, is_on) {
+            let value = stack(Texts.Writer(to = stack([u8; 8])))
+            value.write_number(mode)
+            ui.option(title, value.shortened(), is_on)
+          })
+        },
+      )
     })
     if data.rows[n].mode == u32(SiteData.Mode.words) {
       let how = Parts.Field(value = data.rows[n].words.shown(), hint = "Enter text", label = name)

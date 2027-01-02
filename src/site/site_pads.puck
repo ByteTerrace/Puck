@@ -1,5 +1,5 @@
-/// The buttons of a world on a screen for fingers, which has no keys: the cross and the buttons of the two consoles, and
-/// the flippers and the plunger of the pinball table. Each stands for a key that the world knows.
+/// The buttons of a world on a screen for fingers, which has no keys: the cross and the buttons of the two consoles,
+/// and the flippers and the plunger of the pinball table. Each stands for a key that the world knows.
 ///
 /// A world of somebody's own has none. Its finger stands for a gamepad already, or it hears touches itself.
 module SitePads
@@ -49,7 +49,12 @@ export enum Class: u8 {
 
 const held: Styles.Look = Styles.Look(color = .on_accent, background = .accent, border = .accent)
 
-positional fn key_of(wide: Styles.Length, high: Styles.Length, round: Styles.Length, size: Styles.Length) -> Styles.Style {
+positional fn key_of(
+  wide: Styles.Length,
+  high: Styles.Length,
+  round: Styles.Length,
+  size: Styles.Length,
+) -> Styles.Style {
   return Styles.Style(
     is_rigid = true,
     width = wide,
@@ -103,11 +108,15 @@ export const theme = SiteLooks.theme
 
 /// How high the buttons are below a world, or how wide on each side of it, in pixels of a page.
 export positional fn room_of(kind: Kind, is_beside: bool) -> u32 {
-  return match kind { none { 0 } console { if is_beside then 184 else 252 } flippers { if is_beside then 144 else 128 } }
+  return match kind {
+    none { 0 }
+    console { if is_beside then 184 else 252 }
+    flippers { if is_beside then 144 else 128 }
+  }
 }
 
-/// The buttons below the world, or [is_beside] it, with a place for it between them. [down] has a bit for each
-/// [Button] that somebody holds.
+/// The buttons below the world, or [is_beside] it, with a place for it between them. [down] has a bit for each [Button]
+/// that somebody holds.
 export fn view(ui: &Parts.Ui(Class, Button, parts, bytes), kind: Kind, is_beside: bool, down: u32) {
   ui.page(.page, () {
     ui.controls(.low, "Buttons of the game", () {
@@ -118,7 +127,9 @@ export fn view(ui: &Parts.Ui(Class, Button, parts, bytes), kind: Kind, is_beside
             cross_of(&ui, down)
             if is_beside { key(&ui, .small, "Select", .select, down) }
           })
-          if is_beside { ui.group(.middle, () { }) } else {
+          if is_beside {
+            ui.group(.middle, () { })
+          } else {
             ui.group(.side, () {
               key(&ui, .small, "Select", .select, down)
               key(&ui, .small, "Start", .start, down)
@@ -170,8 +181,8 @@ export positional fn is_arm(class: Class) -> bool {
   return class == .key_up or class == .key_down or class == .key_left or class == .key_right
 }
 
-/// What a finger holds that is [at] from the middle of the cross, which has half a side of [half]: one arm of it, or two
-/// where they meet.
+/// What a finger holds that is [at] from the middle of the cross, which has half a side of [half]: one arm of it, or
+/// two where they meet.
 export positional fn arms_at(at: fixed64x2 in -16384..=16384, half: fixed64 in 1..=4096) -> u32 {
   let near = half * 0.28
   return (if at.y < -near then bit(.up) else 0)
@@ -184,12 +195,14 @@ export positional fn bit(button: Button) -> u32 { return 1u32 << u32(button) }
 example {
   arms_at((0, 0), 76) == 0 and arms_at((-60, 3), 76) == bit(.left) and arms_at((50, -50), 76) == bit(.right) | bit(.up)
   let ui = stack(Parts.Ui(Class, Button, parts, bytes))
-  for kind in stack([Kind.none, .console, .flippers]) { for is_beside in stack([false, true]) {
-    ui.clear()
-    view(ui = &ui, kind = kind, is_beside = is_beside, down = bit(.left))
-    not ui.short and not ui.misplaced
-    let many = count(for k in 0..ui.count where ui.parts[k].has_event)
-    many == (match kind { none { 0 } console { 8 } flippers { 3 } })
-    count(for k in 0..ui.count where ui.parts[k].is_chosen) == (if kind == .none then 0 else 1)
-  } }
+  for kind in stack([Kind.none, .console, .flippers]) {
+    for is_beside in stack([false, true]) {
+      ui.clear()
+      view(ui = &ui, kind = kind, is_beside = is_beside, down = bit(.left))
+      not ui.short and not ui.misplaced
+      let many = count(for k in 0..ui.count where ui.parts[k].has_event)
+      many == (match kind { none { 0 } console { 8 } flippers { 3 } })
+      count(for k in 0..ui.count where ui.parts[k].is_chosen) == (if kind == .none then 0 else 1)
+    }
+  }
 }

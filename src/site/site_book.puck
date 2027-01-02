@@ -110,7 +110,13 @@ export const styles: [Styles.Style; Class] = [
   rows = Styles.Style(flow = .column),
   row = row_of(.rem(0.5), .semibold, .text),
   row_in = row_of(.rem(1.5), .regular, .quiet),
-  steps = Styles.Style(flow = .row, wraps = true, spread = .between, gap = .rem(0.75), padding = Styles.sides(.rem(1), .px(0))),
+  steps = Styles.Style(
+    flow = .row,
+    wraps = true,
+    spread = .between,
+    gap = .rem(0.75),
+    padding = Styles.sides(.rem(1), .px(0)),
+  ),
   second = SiteLooks.second,
   link = Styles.Style(color = .accent_strong, hover = Styles.Look(color = .text)),
   quiet = Styles.Style(color = .quiet)
@@ -434,7 +440,11 @@ positional fn link_of(ui: &Parts.Ui(Class, Event, parts, bytes), text: [u8], tar
   let to = stack(Texts.Writer(to = stack([u8; 1024])))
   if (target[0] else '#') != '#' and not Texts.starts_with(text = target, front = "https://") { to.write(beside) }
   to.write(target)
-  if HtmlTexts.is_safe(to.shortened()) { ui.link(.link, name.shortened(), to.shortened(), false) } else { say(&ui, name.shortened()) }
+  if HtmlTexts.is_safe(to.shortened()) {
+    ui.link(.link, name.shortened(), to.shortened(), false)
+  } else {
+    say(&ui, name.shortened())
+  }
 }
 const beside: [u8] = "https://github.com/ByteTerrace/Puck/blob/vnext-0.0.1/spec/"
 

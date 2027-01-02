@@ -30,8 +30,8 @@ export struct Window {
 
 /// The baked fonts used to measure and draw text. When [bold_font] is supplied, parts with weight >= 600 use [bold] and
 /// [bold_font], with [bold_offset] texels ahead of the bold glyphs in the shared texel buffer. Otherwise drawn targets
-/// thicken [regular] synthetically. Another page of a program can have other letters for its text, whose glyphs [offset]
-/// texels lie ahead of.
+/// thicken [regular] synthetically. Another page of a program can have other letters for its text, whose glyphs
+/// [offset] texels lie ahead of.
 ///
 /// A program that draws code in a font of its own supplies [code_font], and [code_strong_font] for a weight of 500 and
 /// more. Without them code is drawn in the letters of the text.
@@ -489,7 +489,13 @@ export fn lay(
   let all: i32x2 in 0..=Placements.farthest = clamp((window.wide, window.high) * Placements.step)
   for i in 0..count {
     if ui.parts[i].kind != .dialog { continue }
-    if not screen.page.place_apart(n = i, window = all, edge = if ui.parts[i].is_beside then 8 * Placements.step else 16 * Placements.step) { screen.short = true }
+    if not screen.page.place_apart(
+      n = i,
+      window = all,
+      edge = if ui.parts[i].is_beside then 8 * Placements.step else 16 * Placements.step,
+    ) {
+      screen.short = true
+    }
   }
   // A part on the grid of characters can hold another one, so each comes after the one around it.
   for i in 1..count {

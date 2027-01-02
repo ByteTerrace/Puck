@@ -173,7 +173,9 @@ fn fill_slots(e: &Entry, entries: &[Entry]) -> HostTables.Refusal {
         unsafe { to[i] = other.at + export.at }
       }
       cell { unsafe { to[i] = e.cells + u64(i) * cell_stride } }
-      platform { unsafe { to[i] = e.at + (if Os.platform == 2 or Os.platform == 5 then import.ordinal else import.win64) } }
+      platform {
+        unsafe { to[i] = e.at + (if Os.platform == 2 or Os.platform == 5 then import.ordinal else import.win64) }
+      }
       split {
         unsafe { to[i] = Team.entry_point(signature = import.signature) }
         if unsafe { to[i] == null } { return .signature }

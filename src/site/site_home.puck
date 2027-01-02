@@ -154,7 +154,8 @@ export positional fn view_in(ui: &Parts.Ui(Class, bool, 160, 8192), is_app: bool
           ui.heading(.title, 1, "Write a world. Play it while you write.")
           ui.paragraph(
             .lead,
-            if is_app then "Change a line, and the running game takes it a moment later. The compiler is in this app and runs without a network."
+            if is_app
+                then "Change a line, and the running game takes it a moment later. The compiler is in this app and runs without a network."
                 else "Change a line, and the running game takes it a moment later. The compiler runs in your browser, so there is nothing to install.",
           )
           ui.group(.buttons, () {

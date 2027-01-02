@@ -28,8 +28,8 @@ export positional fn letter_at(place: u32) -> u8 {
 const signs: [u8] = "!@#$%^&*()_+{}:\"~|<>?"
 const unsigned: [u8] = "1234567890-=[];'`\\,./"
 
-/// The character that the key at [place] writes on a keyboard of the United States, or 0. It is for where no system says
-/// what the keys of the user write.
+/// The character that the key at [place] writes on a keyboard of the United States, or 0. It is for where no system
+/// says what the keys of the user write.
 export positional fn written_at(place: u32, with_shift: bool) -> u8 {
   let alone = letter_at(place)
   if not with_shift { return alone }
@@ -66,7 +66,10 @@ export positional fn given_of(key: Stages.Key) -> Gestures.Given {
 
 example {
   letter_at(44) == 'z' and letter_at(25) == 'p' and letter_at(11) == '0' and letter_at(57) == ' ' and letter_at(1) == 0
-  written_at(30, true) == 'A' and written_at(30, false) == 'a' and written_at(2, true) == '!' and written_at(40, true) == '"'
+  written_at(30, true) == 'A'
+      and written_at(30, false) == 'a'
+      and written_at(2, true) == '!'
+      and written_at(40, true) == '"'
   written_at(53, true) == '?' and written_at(57, true) == ' '
   let undo = given_of(Stages.Key(is_down = true, place = 44, held = .control | .shift))
   undo.chord == Parts.Chord(character = 'z', held = .command | .shift) and undo.keys == .shift

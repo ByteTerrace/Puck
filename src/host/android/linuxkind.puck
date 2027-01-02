@@ -1,5 +1,5 @@
-/// What tells one system with the kernel of Linux from another: here Android on ARM64 with its own C library. The module
-/// of the same name in `host/linux` has it for Linux itself.
+/// What tells one system with the kernel of Linux from another: here Android on ARM64 with its own C library. The
+/// module of the same name in `host/linux` has it for Linux itself.
 module LinuxKind
 import Bytes
 import Faults
@@ -196,16 +196,9 @@ export fn prepare() -> bool {
   unsafe { action.handler = address(refused_signal) }
   action.flags = with_information
   if unsafe { c_sigaction(signal = refused_call, action = address(action), before = null) != 0 } { return false }
-  let at = unsafe { 
-    c_mmap(
-      at = null,
-      length = page,
-      protection = prot_read_write,
-      flags = map_private_anonymous,
-      fd = -1,
-      offset = 0,
-    )
-   }
+  let at = unsafe {
+    c_mmap(at = null, length = page, protection = prot_read_write, flags = map_private_anonymous, fd = -1, offset = 0)
+  }
   if unsafe { u64(at) == greatest(u64) } { return false }
   unsafe { Bytes.copy(to = at, from = address(code), count = length(code) * size(u32)) }
   // The kernel cleans the caches of a page that it lets run for the first time.

@@ -213,8 +213,8 @@ export positional unsafe fn paste(activity: ptr, does: fn(text: [u8])) {
 const longest_paste: u64 = 1 << 18
 
 /// Has [hears] called for what the user did in the dialog of another app. It is a function of C with the environment of
-/// Java, the activity, the number of the question, whether there is an answer, and the answer, an intent. It works where
-/// the activity is the class that the app brings (`tools/android/androidclasses.puck`).
+/// Java, the activity, the number of the question, whether there is an answer, and the answer, an intent. It works
+/// where the activity is the class that the app brings (`tools/android/androidclasses.puck`).
 export positional unsafe fn hear_results(activity: ptr, hears: ptr) -> bool {
   let is_heard = stack([false])
   let _ = with_java(activity, (java, object) {
@@ -292,7 +292,13 @@ export positional unsafe fn open_chosen(java: ptr, activity: ptr, intent: ptr, i
   if intent == null or j_frame(at = function(java, frame_at), environment = java, room = 32) != 0 { return -1 }
   let values = stack([ptr; 5])
   let uri = object_by(java, intent, "getData\0", "()Landroid/net/Uri;\0", address(values))
-  let resolver = object_by(java, activity, "getContentResolver\0", "()Landroid/content/ContentResolver;\0", address(values))
+  let resolver = object_by(
+    java,
+    activity,
+    "getContentResolver\0",
+    "()Landroid/content/ContentResolver;\0",
+    address(values),
+  )
   var file: i32 = -1
   if uri != null and resolver != null {
     read_name(java, resolver, uri, &name)
@@ -317,7 +323,13 @@ positional unsafe fn number_by(java: ptr, object: ptr, name: [u8], form: [u8], v
   if object == null { return none }
   let method = method_of(java, object, name, form)
   if method == null { return none }
-  let n = j_number(at = function(java, number_at), environment = java, object = object, method = method, values = values)
+  let n = j_number(
+    at = function(java, number_at),
+    environment = java,
+    object = object,
+    method = method,
+    values = values,
+  )
   return if threw(java) then none else n
 }
 

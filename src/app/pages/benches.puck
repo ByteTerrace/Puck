@@ -355,7 +355,8 @@ export const most_words: u64 = 5 + 2 * SiteData.most_rows
 // Where the compiler puts what it makes for the world of the page.
 positional fn out_of(b: &Bench, room: &Supplies.Supply) -> [u8] {
   let is_there = Shelves.place_of(b.plays.shown(), b.name.shown()) != none
-  return if is_there then room.joined([b.home.shown(), "/out"]) else room.joined([b.home.shown(), "/out/own/", b.name.shown()])
+  return if is_there then room.joined([b.home.shown(), "/out"])
+      else room.joined([b.home.shown(), "/out/own/", b.name.shown()])
 }
 
 // Where the file lies that the user chose for the row [n], without a NUL.
@@ -458,7 +459,9 @@ positional fn hear_whole(b: &Bench, own: &Line) {
 
 /// The compiler ended, with [code], and the world with it.
 export positional fn hear_over(b: &Bench, code: u32) {
-  if (b.model.has_begun or code != 0) and not b.model.has_fallen { SiteWorkshop.hear_fell(model = &b.model, code = code) }
+  if (b.model.has_begun or code != 0) and not b.model.has_fallen {
+    SiteWorkshop.hear_fell(model = &b.model, code = code)
+  }
   if b.model.is_building { SiteWorkshop.hear_built(model = &b.model, code = code) }
   if b.ears == .world { listen(&b, .editor) }
   b.needs_lay = true
@@ -486,7 +489,10 @@ positional fn send_editor(b: &Bench, event: Editor.Event, value: [u8], now: i64)
         for part in stack([one.text, if waits then "" else "\nwait no\n"]) { all.write(part) }
         b.settings.set(all.shortened())
         show_settings(&b)
-        BenchFiles.with_room(&b.start, (room) { let _ = BenchFiles.write_setting(home, "editor", b.settings.shown(), &room) })
+        BenchFiles.with_room(
+          &b.start,
+          (room) { let _ = BenchFiles.write_setting(home, "editor", b.settings.shown(), &room) },
+        )
       }
       diagnostics {
         if one.file == b.file.shown() {
@@ -725,7 +731,11 @@ positional fn send_shop(b: &Bench, event: SiteWorkshop.Event, value: [u8], now: 
       browses { browse(&b, one.text) }
       focuses { listen(&b, .world) }
       sets { take_sets(&b) }
-      finds { Editor.hear_picker(model = &b.editor, list = "files", do = &b.do) take_wants(&b, now) listen(&b, .editor) }
+      finds {
+        Editor.hear_picker(model = &b.editor, list = "files", do = &b.do)
+        take_wants(&b, now)
+        listen(&b, .editor)
+      }
       commands {
         Editor.hear_picker(model = &b.editor, list = "commands", do = &b.do)
         take_wants(&b, now)
@@ -803,7 +813,9 @@ positional fn look_for_data(b: &Bench) {
   with_data(&b, (all, objects, room) { SiteWorkshop.hear_data(model = &b.model, has = all != "") })
   if not b.model.panel.has_data or b.model.data.is_open { return }
   fill_data(&b)
-  if let n = SiteData.first_of(b.model.data) { b.model.data.is_open = not b.model.data.rows[n % SiteData.most_rows].is_saved }
+  if let n = SiteData.first_of(b.model.data) {
+    b.model.data.is_open = not b.model.data.rows[n % SiteData.most_rows].is_saved
+  }
 }
 
 positional fn open_data(b: &Bench) { fill_data(&b) b.needs_lay = true }
@@ -921,7 +933,12 @@ positional fn pack(b: &Bench) {
     let zip = SiteZips.end(z = &z, room = &room)
     let from = room.joined([b.home.shown(), "/out/packed.zip"])
     let is_packed = FileSystem.write(from, zip, .stored, FileSystem.How(), &why)
-    if is_packed and not Stage.save_file(unsafe { &Stages.App(b.app) }, room.joined([from, "\0"]), room.joined([name, ".zip\0"])) {
+    if is_packed
+        and not Stage.save_file(
+          unsafe { &Stages.App(b.app) },
+          room.joined([from, "\0"]),
+          room.joined([name, ".zip\0"]),
+        ) {
       let to = room.joined([Stage.user_folder(unsafe { &Stages.App(b.app) }, &room), "/", name, ".zip"])
       let is_there = FileSystem.write(to, zip, .stored, FileSystem.How(), &why)
       let text = if is_there then room.joined(["Saved the sources as ", to, "."]) else "The file could not be written."

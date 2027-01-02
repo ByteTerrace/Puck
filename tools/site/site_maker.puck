@@ -116,13 +116,7 @@ positional fn makes(w: &Work) -> bool {
         &w,
         "site_workshop",
         [
-          "--with",
-          panel,
-          "--with",
-          "src/site/site_data.puck",
-          "--with",
-          "src/site/site_names.puck",
-          "--with",
+          "--with", panel, "--with", "src/site/site_data.puck", "--with", "src/site/site_names.puck", "--with",
           "src/site/site_problems.puck"
         ],
       )

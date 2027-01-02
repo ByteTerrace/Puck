@@ -215,10 +215,5 @@ positional fn order_of(system: Systems.System, asked: Asked, crew: Crews.Crew) -
       else if asked.arm64 then .arm64
       else if asked.upper then .x64_wide
       else .x64
-  return Making.Order(
-    target = target,
-    system = Systems.linked(system),
-    window = asked.window,
-    crew = crew,
-  )
+  return Making.Order(target = target, system = Systems.linked(system), window = asked.window, crew = crew)
 }

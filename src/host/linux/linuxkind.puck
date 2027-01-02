@@ -1,5 +1,5 @@
-/// What tells one system with the kernel of Linux from another: here Linux itself on x86-64 with glibc. The module of the
-/// same name in `host/android` has it for Android.
+/// What tells one system with the kernel of Linux from another: here Linux itself on x86-64 with glibc. The module of
+/// the same name in `host/android` has it for Android.
 module LinuxKind
 import Cpu
 import Faults
@@ -84,5 +84,6 @@ export positional unsafe fn stepped(thread: u64, context: ptr) -> bool {
 /// this processor.
 export fn prepare() -> bool { return true }
 
-/// Has every thread see the instructions that the [bytes] at [at] hold from now on, which this processor does by itself.
+/// Has every thread see the instructions that the [bytes] at [at] hold from now on, which this processor does by
+/// itself.
 export positional unsafe fn publish(at: ptr, bytes: u64) { }

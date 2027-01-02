@@ -378,7 +378,13 @@ positional fn put_parts(f: &File, image: &Binaries.Image, slots: &Binaries.Slots
     let at = f.at(.code) + image.entry
     let code = f.number(.code)
     unsafe {
-      Symbol(f.place(size(Symbol))) = Symbol(name = f.exported_at, kind = 0x12, section = code, value = at, size = start)
+      Symbol(f.place(size(Symbol))) = Symbol(
+        name = f.exported_at,
+        kind = 0x12,
+        section = code,
+        value = at,
+        size = start,
+      )
     }
   }
 
@@ -557,9 +563,9 @@ positional fn put_headers(f: &File, entry: u32) {
   f.load(.stack, .read | .write, 0, 0, 0, 16)
 }
 
-/// Makes the file of the program [image] for who loads it [as]. Everything that it needs and the file itself is room from [from], and the
-/// file is what was taken last. Returns `none` for a program that has no such file, which it tells to [told], and if
-/// [from] has no room, which it does not tell.
+/// Makes the file of the program [image] for who loads it [as]. Everything that it needs and the file itself is room
+/// from [from], and the file is what was taken last. Returns `none` for a program that has no such file, which it tells
+/// to [told], and if [from] has no room, which it does not tell.
 export fn write(image: &Binaries.Image, as: As, from: &Memory.Source, told: &Texts.Writer) -> &[u8]? {
   let slots = stack(Binaries.Slots)
   if not slots.bind(image = &image, folded = false, from = &from, told = &told) { return none }

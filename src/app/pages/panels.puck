@@ -97,7 +97,10 @@ export positional fn rewind(
 }
 
 /// Whether the part that has the keys is one to write in.
-export positional fn is_writing(panel: &Panel(C, E, N, B), screen: &Screens.Screen) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
+export positional fn is_writing(
+  panel: &Panel(C, E, N, B),
+  screen: &Screens.Screen,
+) -> bool where C in zeroed, E in zeroed, N in 1..=Parts.most_nodes, B in 1..=Parts.most_bytes {
   let own = panel.touched.focused
   if own == 0 { return false }
   return any(for i in 0..min(panel.ui.count, u32(min(length(screen.worn), N))) {

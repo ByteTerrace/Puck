@@ -631,7 +631,8 @@ positional fn made(h: &Making, order: Order) -> bool {
   Inspecting.counted(&origins, &h.versions, &h.room)
   let calls = if embarks(order) then Embarking.first
       else if deepens(order) then Deepening.first
-      else if asked.hear != 0 then Hearing.first else begins(order)
+      else if asked.hear != 0 then Hearing.first
+      else begins(order)
   let roots = stack([u32; 3])
   roots[0] = Pir.find(of = &h.steps, name = calls) else 0
   roots[1] = Pir.find(of = &h.steps, name = "entry") else 0

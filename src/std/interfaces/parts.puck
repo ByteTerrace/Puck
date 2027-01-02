@@ -997,8 +997,8 @@ export positional fn dialog(
   ui.wrap_in(class, closes, Part(kind = .dialog, label = ui.keep(label)), inside)
 }
 /// Adds a dialog that hangs at the part before it, such as the menu of a button, and covers only what it lies on.
-/// Pressing Escape or anywhere outside triggers [closes], and then the model takes it out of the view. Where there is no
-/// room under the part, it stands over it.
+/// Pressing Escape or anywhere outside triggers [closes], and then the model takes it out of the view. Where there is
+/// no room under the part, it stands over it.
 export positional fn menu(
   ui: &Ui(C, E, N, B),
   class: C?,

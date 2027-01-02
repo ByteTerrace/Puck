@@ -297,7 +297,8 @@ unsafe {
     fn on_result(java: ptr, object: ptr, request: i32, result: i32, data: ptr) {
       let app = &App(own_app())
       let is_chosen = result == -1
-      let file = if is_chosen then Javas.open_chosen(java, object, data, request == i32(u32(Ask.save)), app.name) else -1
+      let file = if is_chosen then Javas.open_chosen(java, object, data, request == i32(u32(Ask.save)), app.name)
+          else -1
       lay(app.activity, Note(what = .file, box = Stages.Box(left = file, top = if is_chosen then 1 else 0)), false)
     }
     // Once this returns nothing of the activity is there any more, and the library stays loaded for the next one with

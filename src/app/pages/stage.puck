@@ -26,8 +26,8 @@ interface Stage {
   positional fn program(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8] node
   /// Reads the file [name] that came with the app into [room]. [name] ends with a NUL. Returns `none` if there is none.
   positional fn asset(app: &Stages.App, name: [u8], room: &Supplies.Supply) -> [u8]? node
-  /// Has the user choose a file with the dialog of the system, and puts a copy of it at [to], a path that ends with a NUL.
-  /// [next] tells how it went ([Stages.What.file]). Returns `false` if the system has no such dialog.
+  /// Has the user choose a file with the dialog of the system, and puts a copy of it at [to], a path that ends with a
+  /// NUL. [next] tells how it went ([Stages.What.file]). Returns `false` if the system has no such dialog.
   positional fn choose_file(app: &Stages.App, to: [u8]) -> bool node
   /// The folder of the user's own files, where the page lists them itself because [choose_file] has no dialog, or "".
   positional fn user_folder(app: &Stages.App, room: &Supplies.Supply) -> [u8] node

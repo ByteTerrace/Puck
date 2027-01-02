@@ -1,9 +1,9 @@
 /// Writes the one class that an app has to bring for Android, as a file of its machine for Java ([DEX](
 /// https://source.android.com/docs/core/runtime/dex-format)).
 ///
-/// All else of the system can be called from native code through its `NativeActivity`. What the user chose in a dialog of
-/// another app, such as a file, comes as a call of a method that only a class of one's own can replace. So this is that
-/// class, and the method is native code of the app too:
+/// All else of the system can be called from native code through its `NativeActivity`. What the user chose in a dialog
+/// of another app, such as a file, comes as a call of a method that only a class of one's own can replace. So this is
+/// that class, and the method is native code of the app too:
 ///
 ///     public class <name> extends android.app.NativeActivity {
 ///       protected native void onActivityResult(int request, int result, android.content.Intent data);
@@ -50,14 +50,7 @@ struct Section { sort: u32 count: u32 at: u32 }
 /// letters of ASCII alone.
 export positional fn activity(room: &Supplies.Supply, name: [u8]) -> [u8] {
   let words = stack([
-    "<init>",
-    "I",
-    "Landroid/app/NativeActivity;",
-    "Landroid/content/Intent;",
-    name,
-    "V",
-    "VIIL",
-    "onActivityResult"
+    "<init>", "I", "Landroid/app/NativeActivity;", "Landroid/content/Intent;", name, "V", "VIIL", "onActivityResult"
   ])
   let types = stack([Word.int, .parent, .intent, .own, .nothing])
   let texts_at = header_bytes
@@ -116,8 +109,26 @@ export positional fn activity(room: &Supplies.Supply, name: [u8]) -> [u8] {
   let rest = stack(Lists.List(u8))
   let whole = at_of(data, code_at)
   for n in stack([
-    whole, header_bytes, 0x12345678, 0, 0, map_at,
-    8, texts_at, 5, types_at, 2, forms_at, 0, 0, 3, methods_at, 1, classes_at, sat(whole - code_at), code_at
+    whole,
+    header_bytes,
+    0x12345678,
+    0,
+    0,
+    map_at,
+    8,
+    texts_at,
+    5,
+    types_at,
+    2,
+    forms_at,
+    0,
+    0,
+    3,
+    methods_at,
+    1,
+    classes_at,
+    sat(whole - code_at),
+    code_at
   ]) { put32(&room, &rest, n) }
   for at in places { put32(&room, &rest, at) }
   for one in types { put32(&room, &rest, u32(one)) }
@@ -152,5 +163,6 @@ example {
   let all = activity(&room, "Lcom/example/Own;")
   // `dexdump` of Android takes this one.
   not room.short and length(all) % 4 == 0 and Texts.starts_with(text = all, front = "dex\n035\0")
-  Texts.find(text = all, part = "\x10Lcom/example/Own;") == none and Texts.find(text = all, part = "\x11Lcom/example/Own;\0") != none
+  Texts.find(text = all, part = "\x10Lcom/example/Own;") == none
+      and Texts.find(text = all, part = "\x11Lcom/example/Own;\0") != none
 }

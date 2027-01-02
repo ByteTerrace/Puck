@@ -127,12 +127,7 @@ const halves: [[u8]] = ["/mine/worlds/", "/tree/worlds/", "/out/own/"]
 
 /// Keeps how the world in [folder] is now, in place of what was kept before, so that [bring_back] has it like that
 /// again.
-export positional fn keep_back(
-  home: [u8],
-  folder: [u8],
-  room: &Supplies.Supply,
-  why: &SystemErrors.Failure,
-) -> bool {
+export positional fn keep_back(home: [u8], folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
   let gone = room.joined([home, "/gone"])
   if not clear(gone, &room, &why) { return false }
   for half in halves {
@@ -140,12 +135,7 @@ export positional fn keep_back(
   }
   return true
 }
-export positional fn bring_back(
-  home: [u8],
-  folder: [u8],
-  room: &Supplies.Supply,
-  why: &SystemErrors.Failure,
-) -> bool {
+export positional fn bring_back(home: [u8], folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
   for half in halves {
     let to = room.joined([home, half, folder])
     if not clear(to, &room, &why) or not copy_all(room.joined([home, "/gone", half, folder]), to, &room, &why) {
@@ -155,12 +145,7 @@ export positional fn bring_back(
   return true
 }
 /// Takes the world in [folder] away, with its saves.
-export positional fn drop_world(
-  home: [u8],
-  folder: [u8],
-  room: &Supplies.Supply,
-  why: &SystemErrors.Failure,
-) -> bool {
+export positional fn drop_world(home: [u8], folder: [u8], room: &Supplies.Supply, why: &SystemErrors.Failure) -> bool {
   for half in halves { if not clear(room.joined([home, half, folder]), &room, &why) { return false } }
   return true
 }

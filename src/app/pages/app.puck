@@ -102,7 +102,9 @@ const most_fingers: u32 = 10
 export struct Hold { is_there: bool finger: i32 down: u32 }
 
 /// What the work holds besides, which has views of memory that it took.
-export struct Held without == { screen: Screens.Screen inner: Screens.Screen small: Screens.Screen pictures: Pictures.Set text: [u8] }
+export struct Held without == {
+  screen: Screens.Screen inner: Screens.Screen small: Screens.Screen pictures: Pictures.Set text: [u8]
+}
 
 entry(start: ptr) -> u32 {
   let system = stack(Pages.System)
@@ -360,7 +362,9 @@ positional fn pads_under(s: &Shell, h: &Held, at: fixed64x2) -> u32? {
     // A thumb that covers the edge means the button.
     if abs(off.x) > half.x + 10 or abs(off.y) > half.y + 10 { continue }
     is_near = true
-    if class == .cross { down = down | SitePads.arms_at(clamp(off), clamp(half.x)) } else {
+    if class == .cross {
+      down = down | SitePads.arms_at(clamp(off), clamp(half.x))
+    } else {
       if let button = s.pads.ui.event_of(k) { down = down | SitePads.bit(button) }
     }
   }
@@ -421,7 +425,9 @@ positional fn place_world(s: &Shell, h: &Held) {
     let at = h.screen.at[k] else { continue }
     let end = sat(at.y + (h.screen.page.items[k] else Placements.Item()).size.y)
     // What is said stands at the top, and a dialog in the middle.
-    if class == .over { free.top = max(free.top, in_window(s, box, end)) } else {
+    if class == .over {
+      free.top = max(free.top, in_window(s, box, end))
+    } else {
       free.below = min(free.below, in_window(s, box, at.y))
     }
   }
@@ -851,7 +857,12 @@ positional fn pressed(s: &Shell, h: &Held) {
 }
 
 positional fn theme_of(page: Page) -> Styles.Theme {
-  return match page { home { SiteHome.theme } play { SiteGame.theme } book { SiteBook.theme } bench { SiteWorkshop.theme } }
+  return match page {
+    home { SiteHome.theme }
+    play { SiteGame.theme }
+    book { SiteBook.theme }
+    bench { SiteWorkshop.theme }
+  }
 }
 
 // Draws the page where it is another than on the screen. Returns whether it was.
