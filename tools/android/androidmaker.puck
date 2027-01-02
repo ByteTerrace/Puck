@@ -68,7 +68,7 @@ entry(start: ptr) -> u32 {
         name = "--key",
         value = "<file>",
         kind = .text,
-        says = "Sign with the 32 bytes of this file. Without the file, a new key is written there. A phone takes a new version only from the same key.",
+        says = "Sign with the key and its certificate in this file. Without the file, a new one is written there. A phone takes a new version only with the same certificate.",
       ),
       CommandLines.Option(
         name = "--version",
@@ -245,11 +245,10 @@ positional fn packs(w: &Work, library: [u8]) -> bool {
   let licence = FileSystem.read("src/site/fonts/LICENSE.txt", most_file, &room, &w.why) else { return false }
   put(&w, &z, "assets/fonts_license.txt", licence, true, 4)
   let key = stack([u8; AndroidSignatures.key_bytes])
-  if not has_key(&w, key) { return false }
-  let by = AndroidSignatures.Issuer(name = "Puck", from = "20260101000000Z", until = "20560101000000Z")
+  let certified = certificate_of(&w, key) else { return false }
   let zip = SiteZips.end(z = &z, room = &room)
-  let signed = AndroidSignatures.sign(room = &room, zip = zip, key = key, by = by) else {
-    Console.write_error("the package could not be signed: the key is none, or the system has no libcrypto\n")
+  let signed = AndroidSignatures.sign(room = &room, zip = zip, key = key, certified = certified) else {
+    Console.write_error("the package could not be signed: the certificate is not of this key, or the system has no libcrypto\n")
     return false
   }
   return not room.short
@@ -268,15 +267,23 @@ positional fn put(w: &Work, z: &SiteZips.Making, name: [u8], bytes: [u8], is_pac
   )
 }
 
-// Reads the key, or makes one.
-positional fn has_key(w: &Work, key: &[u8; AndroidSignatures.key_bytes]) -> bool {
+// Reads the key and returns its certificate, which stands behind it in the file, or makes both.
+positional fn certificate_of(w: &Work, key: &[u8; AndroidSignatures.key_bytes]) -> [u8]? {
   let why = stack(SystemErrors.Failure)
   if let bytes = FileSystem.read(w.key, most_file, &w.p.room, &why) {
-    if length(bytes) != length(key) { Console.write_error("the key has not 32 bytes\n") return false }
     for i in 0..length(key) { key[i] = bytes[i] else 0 }
-    return true
+    let certified = bytes[length(key)..] else ""
+    if certified == "" { Console.write_error("the file of the key has no key with a certificate\n") return none }
+    return certified
   }
-  return Environment.random(key, &w.why) and FileSystem.write(w.key, key, .stored, FileSystem.How(), &w.why)
+  if not Environment.random(key, &w.why) { return none }
+  let by = AndroidSignatures.Issuer(name = "Puck", from = "20260101000000Z", until = "20560101000000Z")
+  let certified = AndroidSignatures.certificate(&w.p.room, key, by) else {
+    Console.write_error("the system has no libcrypto to make a certificate\n")
+    return none
+  }
+  let is_kept = FileSystem.write(w.key, w.p.room.joined([key, certified]), .stored, FileSystem.How(), &w.why)
+  return if is_kept then certified else none
 }
 
 // What the phone reads of the app before it starts it.

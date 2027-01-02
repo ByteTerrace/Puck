@@ -3,12 +3,14 @@
 /// covers every byte of the file but its own block, which stands before the list of the files.
 ///
 /// The key is a number on P-256, and the certificate that the system wants is made of it here and signs itself: Android
-/// asks nobody who made an app, only that the next version has the same key.
+/// asks nobody who made an app, only that the next version has the same certificate. A signature has chance in it, so
+/// another certificate of the same key has other bytes, and a phone refuses it. Whoever makes one has to keep it.
 module AndroidSignatures
 import Lists
 import NetCurves
 import Sha256
 import Supplies
+import Texts
 
 export const key_bytes: u64 = 32
 const public_bytes: u64 = 65
@@ -78,12 +80,11 @@ positional fn signed(room: &Supplies.Supply, key: [u8; key_bytes], public: [u8; 
   return der(&room, of_list, room.joined([der_number(&room, both[0..32]), der_number(&room, both[32..64])]))
 }
 
-positional fn certificate(
-  room: &Supplies.Supply,
-  key: [u8; key_bytes],
-  public: [u8; public_bytes],
-  by: Issuer,
-) -> [u8]? {
+/// Makes a certificate of [key], other bytes each time. Returns `none` if the key is none, or if the system does not
+/// sign.
+export positional fn certificate(room: &Supplies.Supply, key: [u8; key_bytes], by: Issuer) -> [u8]? {
+  let public = stack([u8; public_bytes])
+  if not NetCurves.public_of(key, public) { return none }
   let how = der(&room, of_list, signed_with)
   let named = der(&room, of_list, room.joined([common_name, der(&room, of_utf8, by.name)]))
   let name = der(&room, of_list, der(&room, of_set, named))
@@ -137,11 +138,13 @@ positional fn digest_of(room: &Supplies.Supply, parts: [[u8]], to: &[u8; Sha256.
   Sha256.hash(data = room.joined(["\x5A", numbered(&room, count, all.used())]), out = to)
 }
 
-/// Returns the ZIP file [zip], which has no note at its end, signed with the private [key]. Returns `none` if it is no
-/// such file, or if the system does not sign.
-export fn sign(room: &Supplies.Supply, zip: [u8], key: [u8; key_bytes], by: Issuer) -> [u8]? {
+/// Returns the ZIP file [zip], which has no note at its end, signed with the private [key], which [certified] is a
+/// certificate of. Returns `none` if it is no such file, if the certificate is of another key, or if the system does
+/// not sign.
+export fn sign(room: &Supplies.Supply, zip: [u8], key: [u8; key_bytes], certified: [u8]) -> [u8]? {
   let public = stack([u8; public_bytes])
   if length(zip) < end_bytes or not NetCurves.public_of(key, public) { return none }
+  if Texts.find(text = certified, part = public_info(&room, public)) == none { return none }
   let end_at = length(zip) - end_bytes
   let end = zip[end_at..]
   if (load(u32, end[0..4] else stack([u8; 4]))) != end_sign { return none }
@@ -151,7 +154,6 @@ export fn sign(room: &Supplies.Supply, zip: [u8], key: [u8; key_bytes], by: Issu
   // The record at the end is taken as it is without the block, so the block need not know how long it is itself.
   let digest = stack([u8; Sha256.digest_bytes])
   digest_of(&room, [files, list, end], digest)
-  let certified = certificate(&room, key, public, by) else { return none }
   let data = room.joined([
     counted(&room, counted(&room, numbered(&room, ecdsa_with_sha256, counted(&room, digest)))),
     counted(&room, counted(&room, certified)),
