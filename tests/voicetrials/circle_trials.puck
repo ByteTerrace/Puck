@@ -24,7 +24,7 @@ const devices: u32 = 6
 const seen_most: u32 = 32 << 20
 
 struct Room {
-  relay: Relays.Relay
+  host: Relays.Host
   all: [Circles.Circle; devices]
   session: [u32; devices]
   is_met: [bool; devices]
@@ -68,7 +68,21 @@ entry(start: ptr) -> u32 {
   let name = stack([u8; 16])
   let host = stack(Hpke.Pair)
   if not Surroundings.random(&secret) or not Invitations.name_of(secret, &name) or not Hpke.make(&host) { return 1 }
-  if not Relays.open(&own.relay, folder, host, name) { return 1 }
+  let h = &own.host
+  let limits = Relays.Limits(circles = 4)
+  if not Relays.open(
+    h = &h,
+    folder = folder,
+    own = host,
+    limits = limits,
+    sessions = 16,
+    circles = 2,
+    from = &arena.source,
+    by = &system,
+  )
+      or not Relays.let_begin(&h, name) {
+    return 1
+  }
 
   // The first one makes the circle.
   let names = stack([[u8]; devices])
@@ -227,7 +241,7 @@ fn chance() -> u32 {
 
 positional fn meet(own: &Room, i: u32 in 0..devices) {
   if own.is_met[i] { return }
-  let s = Relays.meet(&own.relay, Os.timer()) else {
+  let s = Relays.meet(&own.host, Os.timer()) else {
     holds(false, "the host is full ")
     return
   }
@@ -237,7 +251,7 @@ positional fn meet(own: &Room, i: u32 in 0..devices) {
 }
 
 positional fn lose(own: &Room, i: u32 in 0..devices) {
-  if own.is_met[i] { Relays.part(&own.relay, own.session[i] & 31) }
+  if own.is_met[i] { Relays.part(&own.host, own.session[i]) }
   own.is_met[i] = false
   own.all[i].way = .apart
 }
@@ -245,24 +259,24 @@ positional fn lose(own: &Room, i: u32 in 0..devices) {
 // Moves some bytes in both directions. Returns whether there were any.
 positional fn move_some(own: &Room, i: u32 in 0..devices) -> bool {
   if not own.is_met[i] { return false }
-  let s = own.session[i] & 31
+  let s = own.session[i]
   let clock = Os.now()
   let up = Circles.waiting(own.all[i])
   let some = min(length(up), 1 + chance() % 5000)
   let is_up = length(up) > 0
   if is_up {
-    Relays.feed(&own.relay, s, up[0..some], Os.timer(), clock)
+    Relays.feed(&own.host, s, up[0..some], Os.timer(), clock)
     Circles.went(&own.all[i], some)
     // What the host has after it opened a message lies in its room.
-    watch(&own, own.relay.text[0..4096])
+    watch(&own, own.host.text[0..4096])
   }
-  let down = Relays.waiting(own.relay, s)
+  let down = Relays.waiting(&own.host, s)
   let more = min(length(down), 1 + chance() % 5000)
   if length(down) > 0 {
     Circles.feed(&own.all[i], down[0..more])
-    Relays.went(&own.relay, s, more)
+    Relays.went(&own.host, s, more)
   }
-  if Relays.is_over(own.relay, s, Os.timer()) { lose(&own, i) }
+  if Relays.is_over(&own.host, s, Os.timer()) { lose(&own, i) }
   return is_up or length(down) > 0
 }
 
@@ -344,10 +358,15 @@ positional fn say_name(w: &Texts.Writer, folder: [u8], kind: [u8], id: [u8; 16],
   w.write("\0")
 }
 
-positional fn stores(own: &Room, folder: [u8]) {
+positional fn stores(own: &Room, host: [u8]) {
   let c = &own.all[0]
+  let home = stack(Texts.Writer(to = stack([u8; 1200])))
+  home.write(host)
+  home.write("/circles/")
+  home.write_hex(c.home)
+  let folder = home.written() else ""
   let place = stack(Texts.Writer(to = stack([u8; 1200])))
-  say_name(&place, folder, "groups", c.groups[0].id, 0)
+  say_name(&place, folder, "groups", c.groups[0].id, 1)
   let path = place.shortened()
   let plain = path[0..length(path) - 1] else ""
   // The words of a group cannot be read: nothing goes behind them, and what is said waits with who said it.
@@ -377,12 +396,12 @@ positional fn stores(own: &Room, folder: [u8]) {
   // A file that somebody else sent cannot be read: nobody writes over it.
   let name = stack([u8; 16])
   for i in 0..16 { name[i] = u8(200 + i) }
-  own.relay.files_most = 1 << 30
+  own.host.limits.space = 1 << 30
   Circles.store_part(&c, name, 0, 9, "the first")
   run(&own)
-  let there = stack(Texts.Writer(to = stack([u8; 1200])))
-  say_name(&there, folder, "files", name, 0)
-  let file = there.shortened()
+  let way = stack(Texts.Writer(to = stack([u8; 1200])))
+  say_name(&way, folder, "files", name, 0)
+  let file = way.shortened()
   let was = Blocks.mark_of(file, &own.file)
   Blocks.shut(file[0..length(file) - 1] else "", true)
   Circles.store_part(&own.all[1], name, 0, 5, "other")
@@ -400,12 +419,12 @@ positional fn stores(own: &Room, folder: [u8]) {
   run(&own)
   let _ = Circles.begin_direct(&own.all[1], whom)
   run(&own)
-  let k = first(for i in 0..64u32 where own.relay.known[i].is_there and own.relay.known[i].key == edda.signer.public)
-      else 0
-  let number = own.relay.known[k].mail_first
-  holds(own.relay.known[k].mail_next == sat(number + 2), "there are not two pieces of mail ")
+  let there = &own.host.circles[0] else { return }
+  let k = first(for i in 0..64u32 where there.known[i].is_there and there.known[i].key == edda.signer.public) else 0
+  let number = there.known[k].mail_first
+  holds(there.known[k].mail_next == sat(number + 2), "there are not two pieces of mail ")
   let mail = stack(Texts.Writer(to = stack([u8; 1200])))
-  say_name(&mail, folder, "mail", own.relay.known[k].name, number)
+  say_name(&mail, folder, "mail", there.known[k].name, number)
   let letter = mail.shortened()
   let mail_was = Blocks.mark_of(letter, &own.file)
   Blocks.shut(letter[0..length(letter) - 1] else "", true)
@@ -455,10 +474,10 @@ positional fn harm(own: &Room) {
       meet(&own, 1)
       run(&own)
     }
-    let s = own.session[1] & 31
+    let s = own.session[1]
     let count = make_up(&plain)
     if count > 17 and chance() % 2 == 0 { Views.copy(to = &plain[1..17], from = d.groups[0].id) }
-    let made = NoiseLinks.seal(&own.relay.sessions[s].link, plain[0..count] else "", &sealed) else { break }
+    let made = NoiseLinks.seal(&own.host.sessions[s].link, plain[0..count] else "", &sealed) else { break }
     let front = stack([u8; 2])
     Views.write_big_number(front, 0, 2, made)
     Circles.feed(&d, front)
@@ -469,8 +488,8 @@ positional fn harm(own: &Room) {
   // And from a member to the host.
   let c = &own.all[2]
   for n in 0..20000 {
-    let s = own.session[2] & 31
-    if not own.is_met[2] or own.relay.sessions[s].step != .known or c.way != .inside {
+    let s = own.session[2]
+    if not own.is_met[2] or not Relays.is_member(&own.host, s) or c.way != .inside {
       ends = sat(ends + 1)
       lose(&own, 2)
       meet(&own, 2)
@@ -483,8 +502,8 @@ positional fn harm(own: &Room) {
     let made = NoiseLinks.seal(&c.link, plain[0..count] else "", &sealed) else { break }
     let front = stack([u8; 2])
     Views.write_big_number(front, 0, 2, made)
-    Relays.feed(&own.relay, s, front, Os.timer(), Os.now())
-    Relays.feed(&own.relay, s, sealed[0..made] else "", Os.timer(), Os.now())
+    Relays.feed(&own.host, s, front, Os.timer(), Os.now())
+    Relays.feed(&own.host, s, sealed[0..made] else "", Os.timer(), Os.now())
   }
   told("connections that ended by harm ", ends)
   // Everybody comes back, and it goes on.
@@ -533,7 +552,7 @@ positional fn files(own: &Room) {
   Circles.store_part(&d, name, 9, 20, "in between")
   run(&own)
   holds(d.stored == greatest(u64), "a part without its front was kept ")
-  own.relay.files_most = sat(own.relay.files + 4)
+  own.host.limits.space = sat((own.host.circles[0].kept else 0) + 4)
   Circles.store_part(&d, name, 0, 5, "other")
   run(&own)
   holds(d.stored == greatest(u64), "the host keeps more than it may ")
@@ -554,19 +573,19 @@ positional fn strangers(own: &Room, arena: &Arenas.Arena) {
       let _ = Circles.invite(&own.all[0], false, 1, &one.secret)
     }
     run(&own)
-    let s = Relays.meet(&own.relay, Os.timer()) else { return }
+    let s = Relays.meet(&own.host, Os.timer()) else { return }
     let _ = Circles.call(&one)
     for _ in 0..200 {
       let up = Circles.waiting(one)
-      Relays.feed(&own.relay, s & 31, up, Os.timer(), Os.now())
+      Relays.feed(&own.host, s, up, Os.timer(), Os.now())
       Circles.went(&one, length(up))
-      let down = Relays.waiting(own.relay, s & 31)
+      let down = Relays.waiting(&own.host, s)
       Circles.feed(&one, down)
-      Relays.went(&own.relay, s & 31, length(down))
+      Relays.went(&own.host, s, length(down))
       run(&own)
     }
     holds(one.way != .inside, "somebody came in who should not ")
-    Relays.part(&own.relay, s & 31)
+    Relays.part(&own.host, s)
   }
   holds(people_of(own.all[0]) == before, "there is one too many ")
 }

@@ -73,7 +73,8 @@ positional fn path_of(own: Room, part: [u8], name: [u8], to: &[u8; 1200]) -> [u8
 positional fn plain(path: [u8]) -> [u8] { return path[0..length(path) - 1] else "" }
 
 const of_device: [[u8]] = ["key", "device", "words", "picture"]
-const of_host: [[u8]] = ["key", "first", "state"]
+const of_host: [[u8]] = ["key", "first"]
+const circle: [u8] = "circles/00112233445566778899aabbccddeeff"
 
 positional fn print_of(own: &Room, part: [u8], name: [u8]) -> Blocks.Mark {
   let place = stack([u8; 1200])
@@ -477,11 +478,11 @@ positional fn hosts(own: &Room) {
         mend(&own, part, name, how, count, lock)
         continue
       }
-      let before = stack([Blocks.Mark; 3])
-      for i in 0..3 { before[i] = print_of(&own, part, of_host[i]) }
+      let before = stack([Blocks.Mark; 2])
+      for i in 0..2 { before[i] = print_of(&own, part, of_host[i]) }
       let is_no_harm = how == .held and Os.system != "win"
       holds(host_runs(&own, part) == is_no_harm, "the host starts or not as it should: ", what.shortened())
-      for i in 0..3 {
+      for i in 0..2 {
         holds(before[i] == print_of(&own, part, of_host[i]), "its files are as they were: ", what.shortened())
       }
       mend(&own, part, name, how, count, lock)
@@ -489,21 +490,24 @@ positional fn hosts(own: &Room) {
       holds(host_runs(&own, part), "it starts again after: ", what.shortened())
     }
   }
-  // Groups without the state that says whose they are.
-  let place = stack([u8; 1200])
-  let count = copy_in(&own, part, "state")
-  let _ = Surroundings.keep_file(path_of(own, part, "groups/0011", &place), "words of friends", .visible)
-  let _ = Surroundings.remove_file(path_of(own, part, "state", &place))
-  holds(not host_runs(&own, part), "a host with groups and no state does not start", "")
-  holds(not print_of(&own, part, "state").is_there, "and makes none", "")
-  put_back(&own, part, "state", count)
   // A folder that it may not write to.
+  let place = stack([u8; 1200])
   let path = path_of(own, part, "", &place)
-  let before = print_of(&own, part, "state")
+  let before = print_of(&own, part, "first")
   Blocks.shut_folder(plain(path), true)
   holds(not host_runs(&own, part), "a host that can keep nothing does not start", "")
   Blocks.shut_folder(plain(path), false)
-  holds(before == print_of(&own, part, "state"), "its state is as it was", "")
+  holds(before == print_of(&own, part, "first"), "what it keeps is as it was", "")
+  // Words of a circle without the state that says whose they are. `host_trials` has the other harms to a circle.
+  let inner = stack(Texts.Writer(to = stack([u8; 80])))
+  inner.write(circle)
+  inner.write("/groups/0011")
+  let _ = Surroundings.keep_file(path_of(own, part, inner.shortened(), &place), "words of friends", .visible)
+  holds(not host_runs(&own, part), "a host says that the state of a circle is missing", "")
+  let state = stack(Texts.Writer(to = stack([u8; 80])))
+  state.write(circle)
+  state.write("/state")
+  holds(not print_of(&own, part, state.shortened()).is_there, "and makes none", "")
 }
 
 // Says the digest of the key of a folder: for two that start at once.

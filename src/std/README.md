@@ -36,7 +36,7 @@ For a world that makes its sounds itself, [Synths](sounds/synths.puck) has waves
 
 [Voice](voice/) has what a room of friends is made of ([contract](../../spec/voice.md)): [Opus](voice/opus/opusdecoder.puck),
 the [sound of a room](voice/sounds/voicetalks.puck) with echo and noise taken out, a [circle](voice/circles/circles.puck) and its
-[host](voice/circles/relays.puck), and [Nearby](voice/nearby.puck) for a world in which friends hear each other by where
+[host](../voice/host/relays.puck), and [Nearby](voice/nearby.puck) for a world in which friends hear each other by where
 they stand. [Faces](faces/) is for a program that paints itself ([contract](../../spec/presenter.md)).
 
 [Aes](crypto/aes.puck) keeps messages secret and shows whether anybody changed one: `begin` a key, `seal`, `open` and

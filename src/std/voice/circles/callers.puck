@@ -2,11 +2,11 @@
 /// it for sound where the way lets them through. After a loss it is looked for again, with [dial] and [meet], and in
 /// between [wait] and [pump] go by turns. Only [dial] and [wait] take time, and neither touches the circle.
 module Callers
+import CircleDatagrams
 import CircleWire
 import Circles
 import Durations
 import MlsWires
-import Relays
 import SFrames
 import Surroundings
 import Timers
@@ -152,7 +152,7 @@ export positional fn pump(c: &Circles.Circle, k: &Caller) {
     k.knocked = now
     let mark = stack(MlsWires.Writer(to = stack([u8; 8])))
     mark.put64(now.nanoseconds)
-    post(&c, &k, 0, mark.written())
+    post(&c, &k, .knock, mark.written())
   }
   flush(&c, &k, now)
 }
@@ -188,9 +188,9 @@ positional fn take_stream(c: &Circles.Circle, k: &Caller, now: Timers.Reading) {
   }
 }
 
-positional fn post(c: &Circles.Circle, k: &Caller, sort: u8, bytes: [u8]) {
+positional fn post(c: &Circles.Circle, k: &Caller, sort: CircleDatagrams.Sort, bytes: [u8]) {
   let to = stack([u8; CircleWire.datagram_most])
-  let count = Relays.write_datagram(c.link_id, c.up, k.sent, sort, bytes, &to) else { return }
+  let count = CircleDatagrams.write(c.link_id, c.up, k.sent, sort, bytes, &to) else { return }
   k.sent = sat(k.sent + 1)
   if Surroundings.post(k.box, k.place, to[0..count] else "") { return }
   // No datagram gets to that host from here, so all goes over the connection.
@@ -207,21 +207,20 @@ positional fn take_datagrams(c: &Circles.Circle, k: &Caller, now: Timers.Reading
     let count = Surroundings.take_post(k.box, &from, &room, Surroundings.timer()) else { return }
     if from != k.place or count > CircleWire.datagram_most { continue }
     let datagram = room[0..count] else { return }
-    let q = stack(MlsWires.Reader(rest = datagram))
-    let id = q.take32()
-    let number = q.take64()
-    if q.is_bad or id != c.link_id { continue }
-    let got = Relays.read_datagram(c.down, datagram, &plain) else { continue }
-    if got == 0 or not SFrames.is_new(&k.seen, number) { continue }
+    let front = CircleDatagrams.front_of(datagram) else { continue }
+    if front.id != c.link_id { continue }
+    let said = CircleDatagrams.read(c.down, datagram, &plain) else { continue }
+    if not SFrames.is_new(&k.seen, front.count) { continue }
     k.heard = now
-    let body = plain[1..got] else { continue }
-    if plain[0] == 0 {
-      let mark = stack(MlsWires.Reader(rest = body))
-      let sent = mark.take64()
-      k.answered = now
-      if not mark.is_bad and sent <= now.nanoseconds { k.round = now.since(Timers.Reading(nanoseconds = sent)) }
-    } else if plain[0] == 1 {
-      Circles.add_frame(&c, body)
+    let body = plain[1..1 + said.count] else { continue }
+    match said.sort {
+      knock {
+        let mark = stack(MlsWires.Reader(rest = body))
+        let sent = mark.take64()
+        k.answered = now
+        if not mark.is_bad and sent <= now.nanoseconds { k.round = now.since(Timers.Reading(nanoseconds = sent)) }
+      }
+      frame { Circles.add_frame(&c, body) }
     }
   }
 }
@@ -231,7 +230,7 @@ export positional fn send_frame(c: &Circles.Circle, k: &Caller, frame: [u8]) {
   if k.link == 0 or c.way != .inside { return }
   let now = Surroundings.timer()
   if k.box != 0 and has_datagrams(k, now) {
-    post(&c, &k, 1, frame)
+    post(&c, &k, .frame, frame)
   } else {
     Circles.send_media(&c, frame)
     flush(&c, &k, now)

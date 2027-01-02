@@ -3,11 +3,14 @@
 /// as [MlsWires] does it. `spec/voice.md` has the whole contract.
 module CircleWire
 import Instants
+import MlsWires
 import Sha256
 import Views
 
-/// The version of all this. A host refuses another one.
-export const version: u16 = 1
+/// The version of all this, and the oldest one that is still understood. Each side says both, and the newest that both
+/// know counts. If there is none, the host hangs up.
+export const version: u16 = 2
+export const oldest_version: u16 = 2
 /// What both sides say before they shake hands, so that nobody can take one protocol for another.
 export const about: [u8] = "puck.voice.v1"
 
@@ -19,7 +22,7 @@ export enum Ask: u8 {
   uninvite = 3             /// name[16]
   begin = 4                /// group[16], row keys: a new group
   post = 5                 /// u32 number, group[16], u8 changes, row keys if it does, row message
-  fetch = 6                /// group[16], u64 after: what came behind an entry
+  fetch = 6                /// group[16], u64 after, mark[16]: what came behind an entry
   hand = 7                 /// key[65], row bytes: something for one device
   took = 8                 /// u64 number: the mail up to this one is done with
   leave = 9                /// row package: a package that others can take to begin a group with this device
@@ -31,6 +34,8 @@ export enum Ask: u8 {
   load = 15                /// name[16], u64 at, u32 count
   ping = 16                /// u64 of the sender's own
   look = 17                /// name[16]: a stranger with an invitation wants its note
+  /// group[16], u64 epoch, root[16], u64 last, mark[16], row keys: how far the group is, to a host that is behind
+  stand = 18
 }
 
 /// What a host says.
@@ -39,11 +44,15 @@ export enum Tell: u8 {
   entry = 2                /// group[16], u64 number, u64 seconds, row message
   posted = 3               /// u32 number, u8 verdict, u64 entry, u64 seconds
   fetched = 4              /// group[16], u64 last sent, u64 last there
+  /// group[16], u64 epoch, root[16], u64 last, mark[16]: how far the group is here, to who has another one or too
+  /// little
+  apart = 17
   stranger = 5             /// key[65], name[16], row package, proof[32]: somebody wants to come in
-  entered = 6              /// u8 1 for the first one of all: a stranger is one of the circle from now on
+  entered = 6              /// u8 1 for the first one of all, circle[16]: a stranger is one of the circle from now on
   mail = 7                 /// u64 number, row bytes
   package = 8              /// key[65], row package, empty if there is none
   present = 9              /// group[16], row of {device[16], u16 room}: who is there, and in which room, or 0xFFFF
+  moved = 16               /// group[16], device[16], u8 is there, u16 room: the same of one whose place has changed
   media = 10               /// a frame from the room
   stored = 11              /// name[16], u64 next, or the highest number if it was refused
   part = 12                /// name[16], u64 at, u64 total, row bytes
@@ -60,12 +69,12 @@ export enum Verdict: u8 {
   full = 3
   broken = 4
   often = 5                /// Too much in too short a time.
+  unknown = 6              /// The host does not know what this is. It is older than who asks.
 }
 
-/// The most of everything. A host for friends is small, and what it does for one cannot fill it up for the others.
-export const devices_most: u32 = 64
-export const groups_most: u32 = 64
-export const sessions_most: u32 = 32
+/// The most of everything in one circle at its host. What a host does for one circle cannot fill it up for the others.
+export const devices_most: u32 = 512
+export const groups_most: u32 = 1024
 export const invitations_most: u32 = 16
 /// The most bytes of what a program and a host say at once, and of one entry of a group in it.
 export const saying_most: u32 = 60000
@@ -87,6 +96,33 @@ export positional fn name_of(key: [u8; 65], to: &[u8; 16]) {
   let digest = stack([u8; 32])
   Sha256.hash(data = key, out = digest)
   Views.copy(to = to, from = digest[0..16])
+}
+
+/// A mark of what a group said up to one of its entries: the front of a SHA-256 over the mark before it and that entry.
+/// Who has the same mark has taken the same entries. The one after the last change of a group is the root of its epoch:
+/// who has the same root has the same keys.
+export struct Mark { high: u64 = 0 low: u64 = 0 }
+
+/// The mark after the entry with this [number], from the mark [before] it and the SHA-256 of what the entry is.
+export positional fn next_mark(before: Mark, number: u64, seconds: u64, digest: [u8; 32]) -> Mark {
+  let all = stack([u8; 64])
+  let sum = stack([u8; 32])
+  Views.write_big_number(all, 0, 8, before.high)
+  Views.write_big_number(all, 8, 8, before.low)
+  Views.write_big_number(all, 16, 8, number)
+  Views.write_big_number(all, 24, 8, seconds)
+  Views.copy(to = &all[32..64], from = digest)
+  Sha256.hash(data = all, out = sum)
+  return Mark(high = Views.read_big_number(sum, 0, 8, 0u64), low = Views.read_big_number(sum, 8, 8, 0u64))
+}
+
+export positional fn put_mark(w: &MlsWires.Writer, mark: Mark) {
+  w.put64(mark.high)
+  w.put64(mark.low)
+}
+export positional fn take_mark(q: &MlsWires.Reader) -> Mark {
+  let high = q.take64()
+  return Mark(high = high, low = q.take64())
 }
 
 /// Copies a field of a message into its place if it has just the length of that place. A message that ends before its
