@@ -43,6 +43,9 @@ Each world has two addresses: `workshop.html?world=pinball` opens its source bes
 alone. Without a name the workshop goes on with the world that it had last. `?new` asks for the name of a new world, and
 `?worlds` shows all of them.
 
+On a touchscreen, tap or scroll through code to read it. Tap **Edit** beside the file name to type.
+Tap **Done** to hide the keyboard. Opening another file returns you to reading.
+
 `workshop.html#world=<name>.<data>` carries a world: the data is a ZIP file of its sources in base64url. No server gets
 what stands behind `#`. The workshop asks first, and makes a world of the visitor's own of it.
 

@@ -1817,6 +1817,7 @@ positional fn source_bar(ui: &Parts.Ui(Class, Event, 3000, 458752), model: Model
     .switch_file,
     Parts.Press(is_disabled = file == "", tip = "Switch files or manage this file"),
   )
+  ui.place(.build, "editing")
   ui.place(.build, "build")
 }
 

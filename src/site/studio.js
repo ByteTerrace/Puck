@@ -113,9 +113,78 @@ function folders(hear, worldMenu) {
   return restore;
 }
 
+// Keep native selection, scrolling and copying when a tap is just for reading.
+// Only the source field is gated. Find, Rename and other inputs keep their keyboards.
+function touchEditing({ editor, editable }) {
+  const root = editor.shadowRoot, mount = document.getElementById('editing');
+  const button = make(mount, 'button', 'Edit');
+  const coarse = matchMedia('(pointer: coarse)');
+  const source = 'textarea.area[name=source]';
+  let touch = coarse.matches, editing = false, path;
+  const syncField = () => {
+    const field = root.querySelector(source);
+    if (!field) return;
+    const reading = touch && !editing;
+    if (field.readOnly !== reading) field.readOnly = reading;
+    if (reading && field.inputMode !== 'none') field.inputMode = 'none';
+    if (!reading && field.inputMode === 'none') field.removeAttribute('inputmode');
+  };
+  // Folding and file navigation can replace the area or its attributes.
+  const observer = new MutationObserver(syncField);
+  // Some phones shrink only the visual viewport when their keyboard opens.
+  // Leave pinch zoom alone, and keep Done and the shortcut row within reach.
+  const viewport = window.visualViewport;
+  const fit = () => {
+    if (touch && viewport?.scale === 1) document.body.style.maxHeight = viewport.height + 'px';
+    else document.body.style.removeProperty('max-height');
+  };
+  const setMode = active => {
+    editing = active;
+    mount.hidden = !touch || !path || !editable(path);
+    button.textContent = editing ? 'Done' : 'Edit';
+    button.title = editing ? 'Hide keyboard and browse code' : 'Edit code at the cursor';
+    button.classList.toggle('editing', editing);
+    editor.toggleAttribute('data-browsing', touch && !editing);
+    observer.disconnect();
+    syncField();
+    if (touch && !editing) observer.observe(root, {
+      subtree: true, childList: true, attributeFilter: ['readonly', 'inputmode'],
+    });
+  };
+  button.onclick = () => {
+    const field = root.querySelector(source);
+    if (!field) return;
+    // A phone may already have focused the read-only area. Refocus during
+    // this tap so it can open the keyboard without losing the selection.
+    field.blur();
+    setMode(!editing);
+    if (editing) field.focus({ preventScroll: true });
+  };
+  coarse.onchange = () => { touch = coarse.matches; setMode(false); fit(); };
+  root.addEventListener('pointerdown', event => {
+    if (!touch && event.pointerType === 'touch') { touch = true; setMode(false); fit(); }
+    else if (touch && !coarse.matches && event.pointerType === 'mouse') { touch = false; setMode(false); fit(); }
+  }, true);
+  root.addEventListener('focus', event => {
+    if (touch && !editing && event.target.matches(source)) syncField();
+  }, true);
+  document.querySelector('.switches').addEventListener('click', event => {
+    if (editing && event.target.closest('button[aria-pressed=false]')) setMode(false);
+  }, true);
+  viewport?.addEventListener('resize', fit);
+  fit();
+  setMode(false);
+  return file => {
+    if (file === path) return;
+    path = file;
+    setMode(false);
+  };
+}
+
 // Autosave is independent of the comparison. A file leaves Changes when it has
 // its original bytes again, even if the browser still has an edit for it.
 function fileViews(at, fileMenu, diff) {
+  const selectSource = touchEditing(at);
   const tree = document.querySelector('.desk .files'), sidebar = tree.parentElement;
   const filter = sidebar.querySelector('.filter'), originals = at.originals;
   const panel = make(sidebar, 'div'), tabs = make(sidebar, 'div');
@@ -236,6 +305,7 @@ function fileViews(at, fileMenu, diff) {
   return {
     changed,
     selected(path) {
+      selectSource(path);
       diff.close();
       current = path;
       if (panel.hidden) return;

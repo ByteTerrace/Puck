@@ -1332,7 +1332,7 @@ async function start() {
         for (const path of open.keys()) if (sources.has(path)) give_editor('file', path, sources.get(path));
       },
       page, hear, say, say_error, load, worlds, kept, editor, change, command, go, stop, restore, store_of, tell_worlds, own_root, add_own, drop_own, own_word,
-      prepare, originals, edits,
+      prepare, originals, edits, editable,
       list: () => files.list(),
       picked: () => picked,
       is_edited: path => edits.has(path),

@@ -230,6 +230,29 @@ try {
   assert.ok(Math.abs(grown - 753.52) < 1, `the canvas stays as high as its page, and is ${grown}`);
   console.log('The canvas of a game keeps the size of its page');
 
+  await command('Emulation.setTouchEmulationEnabled', { enabled: true });
+  await command('Page.navigate', { url: new URL('/?world=pinball', home).href });
+  const editCode = "document.querySelector('#editing button')";
+  const reading = `${source}?.readOnly && ${source}.inputMode === 'none' && ${editCode}?.textContent === 'Edit'`;
+  await until('touch browsing', () => look(`location.pathname === '/' && ${reading} && ${editCode}.offsetWidth`));
+  const tap = await look(`(() => {
+    const box = ${source}.getBoundingClientRect();
+    return { x: box.left + 48, y: box.top + 12 };
+  })()`);
+  await command('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [tap] });
+  await command('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await until('caret on a read-only line', () => look(`${reading} && ${source}.selectionStart > 0`));
+  const caret = await look(`${source}.selectionStart`);
+  await look(`${editCode}.click()`);
+  assert.equal(await look(`!${source}.readOnly && ${source}.inputMode !== 'none' &&
+    ${root}.activeElement === ${source} && ${source}.selectionStart === ${caret} && ${editCode}.textContent === 'Done'`), true);
+  await look(`${editCode}.click()`);
+  assert.equal(await look(`${reading} && ${root}.activeElement !== ${source}`), true);
+  await look(`${editCode}.click(); document.querySelector('button.source[title$="/table.puck"]').click()`);
+  await until('browsing the next file', () => look(`${reading} && ${source}.value.includes('module Table')`));
+  await command('Emulation.setTouchEmulationEnabled', { enabled: false });
+  console.log('Touch users can select code, edit at the caret and return to reading');
+
   await command('Emulation.setDeviceMetricsOverride', { width: 1641, height: 900, deviceScaleFactor: 1, mobile: false });
   await command('Page.navigate', { url: new URL('/workshop.html?world=pinball', home).href });
   await until('the list of worlds', () => look(`document.querySelector('.world-button')?.click() ||

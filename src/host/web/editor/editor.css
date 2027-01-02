@@ -369,6 +369,7 @@ hr {
 
 .touch {
   display: flex;
+  overflow-x: auto;
   gap: 0.25rem;
   flex-shrink: 0;
   padding: 0.25rem;
@@ -378,6 +379,11 @@ hr {
     display: none;
   }
 }
+
+/* In browse mode keep Find and More. The preceding tools insert or change text. */
+:host([data-browsing]) .touch > :nth-last-child(n + 3),
+:host([data-browsing]) .foot [aria-label="Format Document"] { display: none; }
+.touch > button { min-height: 2.75rem; flex: 1 0 auto; }
 
 .button {
   flex-shrink: 0;
